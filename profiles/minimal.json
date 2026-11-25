@@ -1,0 +1,14 @@
+{
+  "schema": "1",
+  "id": "minimal",
+  "label": "Minimal",
+  "description": "Canonical contract, task ledger, project profile, session handoff, and quality-gate configuration only.",
+  "adapters": [],
+  "entries": [
+    {"entry":"framework/core/AGENTS.md|AGENTS.md|managed|render"},
+    {"entry":"framework/templates/TASKS.md|docs/TASKS.md|owned|render"},
+    {"entry":"framework/templates/project-profile.md|docs/PROJECT_PROFILE.md|owned|render"},
+    {"entry":"framework/templates/HANDOFF.md|.agent/sessions/HANDOFF.md|owned|render"},
+    {"entry":"framework/templates/quality.conf|.agent/quality.conf|owned|raw"}
+  ]
+}

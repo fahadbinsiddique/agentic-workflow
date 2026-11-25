@@ -1,0 +1,21 @@
+{
+  "schema": "1",
+  "policy": "read-only evidence detection; agentic-init never selects a stack, installs dependencies, writes to the target, or treats evidence as a decision",
+  "format": "rule rows: id|label|signals|description; marker rows use the same field order. Signals are basename globs with optional :weight (default 1); file[word] checks literal file content.",
+  "confidence": "score >= 3 high, >= 2 medium, >= 1 low, otherwise unknown",
+  "rules": [
+    {"rule":"node|Node.js / TypeScript|package.json:3,package-lock.json:3,pnpm-lock.yaml:3,yarn.lock:3,bun.lockb:3,tsconfig.json:2,vite.config.*:2,next.config.*:2|JavaScript and TypeScript runtimes"},
+    {"rule":"python|Python|pyproject.toml:3,manage.py:3,poetry.lock:3,requirements.txt:2,Pipfile:2,setup.py:2|Python application or package evidence"},
+    {"rule":"php|PHP|composer.json:3,composer.lock:2,artisan:2|Composer and PHP framework evidence"},
+    {"rule":"go|Go|go.mod:3,go.sum:2,go.work:2|Go module evidence"},
+    {"rule":"rust|Rust|Cargo.toml:3,Cargo.lock:2,rust-toolchain.toml:2|Cargo package evidence"},
+    {"rule":"ruby|Ruby|Gemfile:3,Gemfile.lock:2,config.ru:2|Bundler and Rack evidence"},
+    {"rule":"dotnet|.NET|*.csproj:3,*.sln:3,global.json:2|MSBuild solution evidence"},
+    {"rule":"jvm|Java / JVM|pom.xml:3,build.gradle:3,build.gradle.kts:3,gradlew:2|Maven and Gradle evidence"},
+    {"rule":"infra|Containers / Infrastructure|Dockerfile:2,docker-compose.yml:2,docker-compose.yaml:2,*.tf:2,terraform.tfvars:1|Container and infrastructure evidence"},
+    {"rule":"scripts|Build scripts|Makefile:1,justfile:2,Taskfile.yml:2|Task runner and make evidence"}
+  ],
+  "workspace_markers": [
+    {"marker":"workspace|Workspace / monorepo marker|pnpm-workspace.yaml:3,lerna.json:3,turbo.json:3,nx.json:3,rush.json:3,go.work:3,Cargo.toml[workspace]:3,package.json[workspaces]:3|Root-level workspace declarations"}
+  ]
+}

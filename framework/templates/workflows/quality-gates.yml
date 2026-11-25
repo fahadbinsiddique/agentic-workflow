@@ -1,0 +1,23 @@
+name: Quality Gates
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Run configured quality gates
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Bootstrap: no application checks are configured yet, so this workflow
+      # explicitly validates documentation only. The project owner must replace
+      # --docs-only with --ci and add the runtime setup steps for the stack.
+      - name: Run quality gate (documentation only)
+        run: bash scripts/quality-gate.sh --docs-only

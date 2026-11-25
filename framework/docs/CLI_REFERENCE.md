@@ -1,0 +1,159 @@
+# CLI Reference — agentic-init
+
+The CLI is Bash-first and has no mandatory Node.js or Python dependency. It reads the root `VERSION` file and loads its behavior from `lib/`.
+
+> **Build state:** P9 manifest-driven installer with explicit installation profiles, read-only detection, generated tool adapters, a hardened update/uninstall lifecycle, expanded edge-case coverage, and portability verification on the available Linux host. Install, update, remove, dry-run, conflict handling, managed-block merging, backups/rollback, idempotent re-runs, Git hook chaining, profile-aware copied scripts, safe include expansion, stack/workspace evidence detection, and profile-change orphan reconciliation are implemented. Optional external tools are declaration-only and are never installed or executed by this CLI.
+
+## Invocation
+
+```bash
+agentic-init [TARGET] [OPTIONS]
+```
+
+`TARGET` defaults to `.`. It must already exist as a readable, writable directory. Flags may appear before or after the target.
+
+Exactly one action flag is allowed. Combining `--check`, `--status`, `--detect`, `--list-integrations`, `--update`, and `--remove` (or adding an install modifier to an inspection action) is a usage error, regardless of flag order. `--help` and `--version` short-circuit during parsing and ignore flags that follow them; flags before them are still parsed normally.
+
+## Commands
+
+| Form | Behavior |
+| --- | --- |
+| `--help`, `-h` | Print usage and exit `0`. |
+| `--version`, `-V` | Print `agentic-init <version>` and exit `0`. |
+| `--check` | Validate the framework source tree, three JSON registries, all four profile manifests, manifest entries, adapter include targets, and hook sources; exit `0` or `6`. |
+| `--status [TARGET]` | Read `.agentic/manifest.json` and report version, profile, file/hook/integration counts; exit `0` or `4`. |
+| `--detect [TARGET]` | Report read-only ecosystem evidence, confidence levels, and workspace layout; exit `0`, `2`, `4`, or `6`. Never selects a stack or writes to the target. |
+| `--list-integrations` | List optional external skills/tools with runtime, applicability, and manual command; exit `0`. Never installs anything. |
+| `agentic-init TARGET` | Install the selected profile. Exit `0`, `4`, `5`, or `6`. |
+| `--dry-run` | Build and print the full plan without writing. Exit `0`, `5`, or `6`. |
+| `--update` | Refresh an installation. Requires a valid manifest. Uses the recorded profile unless one is given explicitly. Reconciles records that the selected profile no longer owns. |
+| `--remove` | Plan, back up, and remove every recorded file; strip managed blocks, restore chained hooks, and back up the installed manifest and integration note. Dry-run reports the same plan. |
+
+## Options
+
+| Option | Effect |
+| --- | --- |
+| `--core` | Core profile (default). |
+| `--minimal` | Minimal profile. |
+| `--full` | Full profile. |
+| `--enterprise` | Enterprise profile. |
+| `--profile NAME` | Select a profile by name from `profiles/NAME.json`. Unknown names are usage errors. |
+| `--dry-run` | Print plan, conflicts, and summary; write nothing. For update/remove this is the same plan that a real run would apply. |
+| `--force` | Back up and replace conflicting owned files and reconcile modified orphans. Managed files are still merged; unsafe, symlinked, or malformed records are hard conflicts that `--force` never bypasses. |
+| `--with ID` | Opt in to an external integration. Repeatable. Records a declaration and an advisory note only. |
+| `--clear-integrations` | Remove all recorded integration declarations and the advisory note. Cannot be combined with `--with`. |
+| `--no-hooks` | Skip Git hook installation/chaining. On update, existing hook records are carried forward so a later removal can still clean up; hook files are not refreshed. |
+| `--` | Treat all remaining arguments as the target path. |
+
+Integration declarations are sticky: an update without `--with` keeps previously declared IDs. Use `--clear-integrations` to remove them explicitly.
+
+## Exit codes
+
+| Code | Name | Meaning |
+| --- | --- | --- |
+| `0` | OK | Command completed successfully. |
+| `1` | ERROR | General error, including a failed apply that was rolled back. |
+| `2` | USAGE | Unknown option, bad profile or integration, conflicting flags, or multiple targets. |
+| `3` | NOT IMPLEMENTED | Reserved for mutually deferred actions; not used by P6. |
+| `4` | PREFLIGHT | Target path missing, not a directory, not writable, or a required installation state is absent. `--detect` also uses `4` for an invalid target. |
+| `5` | CONFLICT | Unresolved file/hook conflict. No conflicting write is performed. |
+| `6` | VALIDATION | Framework integrity, installed-manifest validation, or malformed managed-block validation failed. |
+
+## Project detection (read-only)
+
+`--detect` reads `config/detection.json` and reports evidence, not decisions. It never installs a runtime, downloads a tool, writes to the target, or changes profile selection. Missing facts remain `TBD`.
+
+- Ecosystem rules match basename globs such as `package.json`, `pyproject.toml`, `*.csproj`, and `Dockerfile`.
+- A signal may carry a weight (`:3` for a strong file, default `1`). Aggregate scores map to `high` (`>= 3`), `medium` (`>= 2`), `low` (`>= 1`), or `unknown` (`0`).
+- Content hints use `file[word]`, for example `package.json[workspaces]` and `Cargo.toml[workspace]`. The word check is a literal substring test and is evidence only.
+- Root-level markers such as `pnpm-workspace.yaml`, `turbo.json`, `go.work`, `Cargo.toml[workspace]`, and `package.json[workspaces]` identify a monorepo. Nested directories with their own evidence are reported as workspaces; nested children of a reported workspace are not double-counted.
+- Two nested roots without a root marker are reported as a medium-confidence monorepo. One root without a marker is a single project.
+- Symlinked files and directories are not followed. `.git`, `node_modules`, `.agentic`, `vendor`, build output, virtual environments, and other generated directories are pruned.
+- Scan depth defaults to `4` and can be raised only through the explicit `AI_DETECT_MAX_DEPTH` environment variable.
+- Display paths encode `|` as `%7C` and `,` as `%2C` so the internal pipe/comma record format cannot be broken by unusual filenames.
+- `config/detection.json` must contain at least one rule and one workspace marker; `--check` exits `6` if either set is empty.
+
+Detection output is advisory. Installation profiles are explicit manifests; detection never selects a profile, installs a tool, or overrides `AGENTS.md`, task state, or quality gates.
+
+## Installation profiles
+
+Profiles are declared in `profiles/{minimal,core,full,enterprise}.json`. `core` is the default. Each schema-1 manifest records `id`, `label`, `description`, `adapters`, and an `entries` array of `src|dst|kind|render` records.
+
+- Profile manifests are authoritative for install selection. `ai_manifest_entries` reads the selected profile, not a hard-coded profile table.
+- `config/manifest.json` remains the complete file inventory. `--check` cross-checks both directions: every inventoried entry assigned to a profile is present, and no profile entry is unassigned or inconsistent.
+- Profiles are cumulative: `minimal ⊂ core ⊂ full ⊂ enterprise`. A later profile must contain every destination from the preceding one.
+- Flags (`--minimal`, `--core`, `--full`, `--enterprise`) and `--profile NAME` resolve through the registry. Unknown or empty manifests are validation/usage failures.
+- `framework/scripts/validate-docs.sh` reads `.agentic/manifest.json` in the installed target, so it validates exactly the installed file set instead of assuming the bootstrap layout.
+- `framework/scripts/install-hooks.sh` embeds the hook bodies and uses the same managed chaining contract as the installer; symlinks are skipped and existing hooks are preserved.
+
+## Tool adapters
+
+Portable agent bodies live in `framework/agents/`. Tool-specific frontmatter lives in `adapters/{opencode,claude-code,kilo-code}/agents/`. Each adapter contains a single marker of the form `<!-- agentic-init:include framework/agents/<role>.md -->`; the installer replaces that line with the portable body at install time.
+
+- Eight roles are available: `architect`, `backend-engineer`, `devops-engineer`, `frontend-engineer`, `qa-engineer`, `researcher`, `reviewer`, and `security-auditor`.
+- `full` and `enterprise` install adapters to `.opencode/agents/`, `.claude/agents/`, and `.kilo/agents/`. `core` and `minimal` keep their previous file sets; only the additional portable bodies are added to `core`.
+- Include targets must be safe relative paths under the framework source root, existing regular non-symlink files with no symlink in any path component, and must not contain another include marker. Nested includes are rejected rather than expanded.
+- `--check` validates every adapter include target before installation. A missing, unsafe, symlinked, or nested target exits `6`.
+- The copied `scripts/validate-docs.sh` checks installed Claude Code and Kilo Code frontmatter and rejects unresolved include markers in any installed Markdown file.
+- Adapter formats come from documented tool contracts; `agentic-init` never downloads, installs, executes, or enables those tools. Generated permissions are advisory guardrails, not a sandbox.
+
+## Install state and plan
+
+- State lives in `.agentic/manifest.json` (schema `1`). Records are canonical one-per-line JSON so Bash can read them without `jq` or Python.
+- Each file record stores destination, SHA-256, owner kind (`managed` or `owned`), and mode.
+- `managed` destinations contain `<!-- agentic-init:begin -->` / `<!-- agentic-init:end -->` markers. Content outside the block is user-owned and is preserved byte-for-byte.
+- `owned` destinations are replaced only when the current hash matches the manifest, when the destination does not exist, or when `--force` is given.
+- A plan classifies every entry as `CREATE`, `REPLACE`, `NOOP`, or `CONFLICT`. Any conflict aborts the whole install unless `--force` converts an owned-file conflict into a backed-up replacement.
+- `CREATE`/`REPLACE` writes are preceded by parent-directory containment checks. Symlinks in destination paths are conflicts, never write targets.
+
+## Update and removal
+
+- Installed-manifest validation runs before update or removal reads any record; an invalid manifest exits `6` without writing.
+- `--update` with an explicit smaller profile reconciles every recorded file that the new profile no longer owns. `owned` orphans are backed up and removed; `managed` orphans are backed up and stripped, preserving user-owned content outside the markers.
+- Orphan actions appear as `ORPHAN_REMOVE` and `ORPHAN_STRIP` in the plan and summary. A modified `owned` orphan is a soft conflict that `--force` may back up and replace; modified `managed` orphans are stripped without a hash gate because the strip preserves user content outside the markers.
+- Every component of a recorded path is checked, not only the final file. Symlinked parents, symlinked records, directory records, and unsafe paths are `CONFLICT_HARD` and abort even with `--force`.
+- Removing an installation builds one read-only plan used by both `--remove --dry-run` and `--remove`. Dry-run reports `REMOVE_FILE`, `STRIP_FILE`, hook actions, and conflicts, then exits `0` or `5` without touching the target.
+- Removal backs up `.agentic/manifest.json` and `.agentic/INTEGRATIONS.md` alongside recorded files and hooks. If a late write fails, rollback restores all of them.
+- Symlinked hooks are skipped, not followed or replaced, during both install and removal; they remain user-owned.
+
+## Backup and rollback
+
+- Before each replacement, the original file is copied to `.agentic/backups/<timestamp>-<pid>/<relative-path>` and verified by SHA-256.
+- If any write, hook step, advisory document update, or manifest write fails, all recorded writes are reversed: backups restored, created files/directories removed, hooks restored, and a non-pre-existing manifest deleted. Copies in the newly created backup directory are removed after restoration; pre-existing backup histories are kept.
+- Removal performs a full conflict preflight before any write, backs up every recorded file, hook, and state file (`.agentic/manifest.json`, `.agentic/INTEGRATIONS.md`), then removes owned files and strips managed blocks. Backups are retained after a successful removal and are used to restore state if a late write fails.
+
+## Idempotency
+
+- Re-running with no source or target changes produces only `NOOP` file actions, creates no backup, and does not rewrite an identical manifest.
+- `install_date` and `installed_at` are preserved from the existing manifest on re-run; rendered templates therefore stay stable.
+- Repeated hook installation detects the managed wrapper and an unchanged framework hook copy, and reports no hook change.
+
+## Git hooks
+
+- On a Git work tree, `pre-commit` and `pre-push` are installed from `framework/hooks/`.
+- An existing different hook is never overwritten. It is copied to `<hook>.agentic-init-user`, copied into the backup directory, and a managed wrapper runs the user hook first and the framework hook second. The wrapper fails if either hook fails.
+- `--remove` restores the original user hook and deletes the manager's copies. A framework-only hook is deleted.
+- A symlinked hook is skipped with a warning rather than followed or replaced, both during install and during removal. If a previously chained hook was replaced by a symlink, removal leaves the symlink and its copies intact with a warning instead of redirecting execution.
+- A partial hook-chaining failure cleans up its user copy, framework copy, and temporary wrapper before rollback runs.
+- The copied `scripts/install-hooks.sh` follows the same marker, user-copy, framework-copy, and symlink rules. Its hook bodies are embedded, so it works in every profile without a separate hooks directory.
+- Non-Git targets install successfully with zero hooks.
+
+## Environment and portability
+
+- The CLI is Bash-first. It was developed and verified on Linux x86_64 with GNU Bash 5.3.9, GNU coreutils, and POSIX `sed`/`awk`. No Node.js or Python runtime is required; the optional JSON check is skipped with a warning when `python3` is absent.
+- A SHA-256 tool is required for manifest hashes: `sha256sum` is preferred, with `shasum -a 256` as a fallback. Git is optional and only used for hook installation and hook-state detection.
+- The full suite passes with an empty environment, `PATH=/usr/bin:/bin`, `LC_ALL=C`, and `LANG=C`, with `TMPDIR` defaulting to `/tmp`; target paths with spaces, dash-prefixed targets after `--`, symlinked target directories, Git targets, and non-Git targets are exercised.
+- On a non-Git target, install succeeds with zero hooks and a warning for each skipped hook. On a Git work tree, existing hooks are chained and restored on removal; symlinked hooks are skipped and never followed.
+- macOS, WSL, Windows, and non-GNU userlands have **not** been executed in this repository. Portable conventions are used where a fallback exists, but no coverage is claimed for those platforms. Record actual results before asserting support.
+
+## External integrations (declaration only)
+
+`--with` records an explicit opt-in in the manifest and writes `.agentic/INTEGRATIONS.md`. That advisory file contains the upstream manual command and safety notes. `agentic-init` never downloads, installs, executes, or wires these tools; it does not touch hooks, `AGENTS.md`, `docs/TASKS.md`, or quality gates on their behalf. Canonical project rules always take precedence. Full vendoring/wiring is deferred until after stack detection and profile work.
+
+## Safety contract
+
+- Read-only commands never create or modify files.
+- Preflight runs before mutating actions, so an invalid path yields `4` before any plan or write.
+- No existing user file is silently overwritten: hash comparison, explicit conflict reporting, backup, and `--force` consent are mandatory.
+- Backup primitives refuse absolute or `..` paths, symlinked path components, backup directories outside the target's `.agentic/` state root, and pre-existing symlinks at a backup destination.
+- Missing facts stay `TBD`; the installer does not invent a stack, product requirement, or external tool.

@@ -1,0 +1,11 @@
+{
+  "schema": "1",
+  "policy": "declaration-only; agentic-init never downloads, installs, executes or wires these tools automatically",
+  "fields": "id|label|runtime|applies|command|risk",
+  "integrations": [
+    {"integration":"graphify|Graphify code knowledge graph|Python 3 + uv or pip (graphifyy)|any codebase, opt-in|uv tool install graphifyy && graphify install --platform <assistant>|installs its own Git hooks, merge driver and graphify-out/ artifacts; keep manual so hook chaining stays authoritative"},
+    {"integration":"superpowers|obra/superpowers skill library|Node 22.20+ for npx skills@1, or per-harness plugin|any codebase, opt-in|npx skills@1 add obra/superpowers|SessionStart bootstrap injects ~3.4k chars and overlaps canonical skills; opt-in prevents context bloat and rule conflicts"},
+    {"integration":"taste-skill|Frontend art-direction and browser check|Node 22+ and Chrome/Chromium|UI/frontend work only|npx skills add github.com/Leonxlnx/taste-skill --skill design-taste-frontend|heavy UI-only runtime; do not impose on backend or non-UI projects"},
+    {"integration":"ui-ux-pro-max|UI UX Pro Max design intelligence|Node for uipro CLI + Python 3 for search|UI/frontend work only|npm install -g ui-ux-pro-max-cli && uipro init --ai <assistant>|auto-activating UI guidance; opt-in keeps non-UI projects context-clean"}
+  ]
+}

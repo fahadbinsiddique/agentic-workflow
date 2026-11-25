@@ -1,0 +1,13 @@
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "ci"
+
+# Add ecosystem entries for npm, pip, docker, etc. after the stack is selected.
+# Every dependency update still requires review and the full quality gate.

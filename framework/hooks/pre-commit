@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Fast checks before commit. Installed by scripts/install-hooks.sh.
+#
+# Bootstrap: no application checks are configured yet, so this hook runs the
+# gate in explicit --docs-only mode. The project owner replaces this with --fast once
+# the stack and its checks exist. Do not treat this hook as application
+# verification.
+set -euo pipefail
+
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+if [[ -z "$ROOT" ]]; then
+  printf 'pre-commit: not inside a Git repository.\n' >&2
+  exit 1
+fi
+
+printf 'pre-commit: running documentation validation (bootstrap mode)...\n'
+exec "$ROOT/scripts/quality-gate.sh" --docs-only

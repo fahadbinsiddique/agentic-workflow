@@ -1,0 +1,20 @@
+name: Documentation Validation
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate docs and agent files
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate documentation, links, tasks, skills, and agents
+        run: bash scripts/validate-docs.sh

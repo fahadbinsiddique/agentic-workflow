@@ -1,0 +1,408 @@
+#!/usr/bin/env bash
+# agentic-init — manifest-driven framework installer with read-only detection (P4).
+# Inspection is read-only; mutating actions are planned, backed up, and reversible.
+set -uo pipefail
+
+# Resolve the framework root even when invoked through a symlink on PATH.
+_ai_source="${BASH_SOURCE[0]}"
+while [[ -L "$_ai_source" ]]; do
+  _ai_dir="$(cd -P "$(dirname "$_ai_source")" && pwd)"
+  _ai_link="$(readlink "$_ai_source")"
+  if [[ "$_ai_link" == /* ]]; then
+    _ai_source="$_ai_link"
+  else
+    _ai_source="$_ai_dir/$_ai_link"
+  fi
+done
+AI_ROOT="$(cd -P "$(dirname "$_ai_source")/.." && pwd)"
+unset _ai_source _ai_dir _ai_link
+
+if [[ ! -r "$AI_ROOT/lib/common.sh" ]]; then
+  printf '[agentic-init:error] missing library: lib/common.sh\n' >&2
+  exit 1
+fi
+# shellcheck source=/dev/null
+source "$AI_ROOT/lib/common.sh" || exit 1
+
+for _ai_lib in validator profiles backup manifest render merge hooks integrations detector installer; do
+  if [[ ! -r "$AI_ROOT/lib/$_ai_lib.sh" ]]; then
+    ai_error "missing library: lib/$_ai_lib.sh"
+    exit "$AI_EXIT_ERROR"
+  fi
+  # shellcheck source=/dev/null
+  source "$AI_ROOT/lib/$_ai_lib.sh" || exit "$AI_EXIT_ERROR"
+done
+unset _ai_lib
+
+usage() {
+  cat <<'EOF'
+Usage: agentic-init [TARGET] [OPTIONS]
+
+Install the Agentic AI Engineering Framework into TARGET (default: current
+directory). Missing facts stay TBD; existing files are never silently
+overwritten.
+
+Inspection:
+  --check              Validate the framework source tree and manifests
+  --status             Report the installation state of TARGET
+  --detect             Report read-only stack/workspace evidence with confidence
+  --list-integrations  List optional external skills/tools (declaration only)
+
+Mutating actions:
+  (no action)          Install the selected profile
+  --update             Update an existing installation
+  --remove             Remove an installation (backups are mandatory)
+
+Options:
+  --core               Core profile (default)
+  --minimal            Minimal profile
+  --full               Full profile
+  --enterprise         Enterprise profile
+  --profile N          Select a profile by name
+  --dry-run            Print the full plan without writing
+  --force              Back up and replace conflicting owned files
+  --with ID            Opt in to an external integration (repeatable)
+  --clear-integrations Remove all recorded integration declarations
+  --no-hooks           Skip Git hook installation/chaining
+  -h, --help           Show this help and exit
+  -V, --version        Show the framework version and exit
+
+External tools are never downloaded, installed, or executed. --with only
+records an explicit declaration and an advisory note.
+
+Exit codes:
+  0 success      1 general error   2 usage error    3 not implemented
+  4 preflight     5 conflict       6 validation
+EOF
+}
+
+set_target() {
+  if [[ "$TARGET_SET" == "1" ]]; then
+    ai_error "multiple target paths provided: '$TARGET' and '$1'"
+    exit "$AI_EXIT_USAGE"
+  fi
+  TARGET="$1"
+  TARGET_SET=1
+}
+
+ACTION=""
+ACTION_COUNT=0
+TARGET="."
+TARGET_SET=0
+PROFILE="core"
+PROFILE_EXPLICIT=0
+DRY_RUN=0
+FORCE=0
+HOOKS_ENABLED=1
+INTEGRATIONS_CSV=""
+CLEAR_INTEGRATIONS=0
+
+add_integration() {
+  local id="$1"
+  ai_integration_valid "$AI_ROOT" "$id" || {
+    ai_error "unknown integration: $id (try --list-integrations)"
+    exit "$AI_EXIT_USAGE"
+  }
+  [[ ",$INTEGRATIONS_CSV," == *",$id,"* ]] && {
+    ai_error "duplicate integration: $id"
+    exit "$AI_EXIT_USAGE"
+  }
+  if [[ -z "$INTEGRATIONS_CSV" ]]; then
+    INTEGRATIONS_CSV="$id"
+  else
+    INTEGRATIONS_CSV="$INTEGRATIONS_CSV,$id"
+  fi
+}
+
+set_action() {
+  ACTION="$1"
+  ACTION_COUNT=$((ACTION_COUNT + 1))
+}
+
+while (($#)); do
+  case "$1" in
+    -h|--help)
+      usage
+      exit "$AI_EXIT_OK"
+      ;;
+    -V|--version)
+      version_text="$(ai_read_version "$AI_ROOT")" || {
+        ai_error "cannot read framework VERSION"
+        exit "$AI_EXIT_VALIDATION"
+      }
+      printf 'agentic-init %s\n' "$version_text"
+      exit "$AI_EXIT_OK"
+      ;;
+    --check)      set_action check; shift ;;
+    --status)     set_action status; shift ;;
+    --detect)     set_action detect; shift ;;
+    --list-integrations) set_action integrations; shift ;;
+    --update)     set_action update; shift ;;
+    --remove)     set_action remove; shift ;;
+    --dry-run)    DRY_RUN=1; shift ;;
+    --force)      FORCE=1; shift ;;
+    --no-hooks)   HOOKS_ENABLED=0; shift ;;
+    --clear-integrations) CLEAR_INTEGRATIONS=1; shift ;;
+    --with)
+      if (($# < 2)); then
+        ai_error "--with requires an integration id"
+        exit "$AI_EXIT_USAGE"
+      fi
+      add_integration "$2"
+      shift 2
+      ;;
+    --core)       PROFILE="core"; PROFILE_EXPLICIT=1; shift ;;
+    --minimal)    PROFILE="minimal"; PROFILE_EXPLICIT=1; shift ;;
+    --full)       PROFILE="full"; PROFILE_EXPLICIT=1; shift ;;
+    --enterprise) PROFILE="enterprise"; PROFILE_EXPLICIT=1; shift ;;
+    --profile)
+      if (($# < 2)); then
+        ai_error "--profile requires a value"
+        exit "$AI_EXIT_USAGE"
+      fi
+      PROFILE="$2"
+      PROFILE_EXPLICIT=1
+      shift 2
+      ;;
+    --)
+      shift
+      while (($#)); do
+        set_target "$1"
+        shift
+      done
+      ;;
+    -*)
+      ai_error "unknown option: $1"
+      exit "$AI_EXIT_USAGE"
+      ;;
+    *)
+      set_target "$1"
+      shift
+      ;;
+  esac
+done
+
+# Exactly one action is allowed. Last-one-wins would let "--update --check"
+# report a successful integrity check, which is a misleading success claim.
+if ((ACTION_COUNT > 1)); then
+  ai_error "multiple action flags are not allowed (--check, --status, --detect, --list-integrations, --update, --remove)"
+  exit "$AI_EXIT_USAGE"
+fi
+
+if [[ -z "$ACTION" ]]; then
+  ACTION="install"
+fi
+
+if [[ "$DRY_RUN" == "1" || "$FORCE" == "1" || "$HOOKS_ENABLED" == "0" || \
+      -n "$INTEGRATIONS_CSV" || "$CLEAR_INTEGRATIONS" == "1" ]] && \
+   [[ "$ACTION" == "check" || "$ACTION" == "status" || "$ACTION" == "detect" || \
+      "$ACTION" == "integrations" ]]; then
+  ai_error "install modifiers cannot be combined with inspection actions"
+  exit "$AI_EXIT_USAGE"
+fi
+
+if [[ "$CLEAR_INTEGRATIONS" == "1" && -n "$INTEGRATIONS_CSV" ]]; then
+  ai_error "--clear-integrations cannot be combined with --with"
+  exit "$AI_EXIT_USAGE"
+fi
+
+# An explicitly named unknown profile is a usage error. The default profile is
+# validated with the rest of the registry by ai_validate_profiles, so a broken
+# default manifest is reported as a validation failure (exit 6), not as if the
+# user had supplied a bad profile name.
+if [[ "$PROFILE_EXPLICIT" == "1" ]] && ! ai_resolve_profile "$PROFILE" >/dev/null; then
+  ai_error "unknown profile: $PROFILE (expected minimal, core, full, or enterprise)"
+  exit "$AI_EXIT_USAGE"
+fi
+
+VERSION="$(ai_read_version "$AI_ROOT")" || {
+  ai_error "cannot read framework VERSION"
+  exit "$AI_EXIT_VALIDATION"
+}
+
+case "$ACTION" in
+  check)
+    src_manifest="$(ai_load_source_manifest "$AI_ROOT")" || exit "$AI_EXIT_VALIDATION"
+    integration_manifest="$(ai_integrations_manifest_path "$AI_ROOT")"
+    detection_manifest="$(ai_detection_registry_path "$AI_ROOT")"
+    [[ -s "$integration_manifest" ]] || {
+      ai_error "missing integration registry: config/integrations.json"
+      exit "$AI_EXIT_VALIDATION"
+    }
+    [[ -s "$detection_manifest" ]] || {
+      ai_error "missing detection registry: config/detection.json"
+      exit "$AI_EXIT_VALIDATION"
+    }
+    detection_rules="$(ai_detection_entries "$detection_manifest")" || \
+      exit "$AI_EXIT_VALIDATION"
+    detection_markers="$(ai_detection_markers "$detection_manifest")" || \
+      exit "$AI_EXIT_VALIDATION"
+    [[ -n "$detection_rules" ]] || {
+      ai_error "detection registry has no detection rules"
+      exit "$AI_EXIT_VALIDATION"
+    }
+    [[ -n "$detection_markers" ]] || {
+      ai_error "detection registry has no workspace markers"
+      exit "$AI_EXIT_VALIDATION"
+    }
+    if ai_validate_framework "$AI_ROOT" && \
+       ai_validate_source_entries "$AI_ROOT" "$src_manifest" && \
+       ai_validate_profiles "$AI_ROOT" "$src_manifest" && \
+       ai_integration_entries "$integration_manifest" >/dev/null; then
+      ai_log "framework integrity PASS (agentic-init $VERSION)"
+      ai_log "manifests: config/manifest.json, config/integrations.json, config/detection.json, profiles/*.json PASS"
+      exit "$AI_EXIT_OK"
+    fi
+    exit "$AI_EXIT_VALIDATION"
+    ;;
+
+  integrations)
+    ai_list_integrations "$AI_ROOT" || exit "$AI_EXIT_VALIDATION"
+    exit "$AI_EXIT_OK"
+    ;;
+
+  status)
+    ai_validate_target "$TARGET" || exit "$AI_EXIT_PREFLIGHT"
+    state="$(ai_install_state "$TARGET")"
+    case "$state" in
+      not-installed)
+        ai_log "$TARGET: not installed (no .agentic/manifest.json)"
+        ;;
+      installed)
+        installed_version="$(ai_manifest_field "$TARGET" framework_version)"
+        installed_profile="$(ai_manifest_field "$TARGET" profile)"
+        file_count="$(ai_manifest_files "$TARGET" | wc -l | tr -d ' ')"
+        hook_count="$(ai_manifest_hooks "$TARGET" | wc -l | tr -d ' ')"
+        integration_count="$(ai_manifest_integrations "$TARGET" | wc -l | tr -d ' ')"
+        ai_log "$TARGET: installed (framework $installed_version, profile $installed_profile)"
+        ai_log "files=$file_count hooks=$hook_count integrations=$integration_count (declaration only)"
+        ;;
+      *)
+        ai_warn "$TARGET: .agentic exists without a readable manifest"
+        ;;
+    esac
+    exit "$AI_EXIT_OK"
+    ;;
+
+  detect)
+    ai_validate_target "$TARGET" || exit "$AI_EXIT_PREFLIGHT"
+    ai_detection_report "$AI_ROOT" "$TARGET" || exit "$AI_EXIT_VALIDATION"
+    exit "$AI_EXIT_OK"
+    ;;
+
+  install|update)
+    ai_validate_target "$TARGET" || exit "$AI_EXIT_PREFLIGHT"
+    state="$(ai_install_state "$TARGET")"
+
+    if [[ "$ACTION" == "update" && "$state" != "installed" ]]; then
+      ai_error "cannot update: no installation manifest at $TARGET"
+      exit "$AI_EXIT_PREFLIGHT"
+    fi
+    if [[ "$state" == "installed" ]]; then
+      ai_validate_installed_manifest "$(ai_installed_manifest_path "$TARGET")" || \
+        exit "$AI_EXIT_VALIDATION"
+    fi
+
+    # Never plan an install from a profile registry that failed validation; a
+    # missing manifest would otherwise produce an empty plan that looks valid.
+    plan_manifest="$(ai_load_source_manifest "$AI_ROOT")" || exit "$AI_EXIT_VALIDATION"
+    ai_validate_profiles "$AI_ROOT" "$plan_manifest" || exit "$AI_EXIT_VALIDATION"
+
+    # Integration declarations are sticky: an update without --with must not
+    # silently drop a prior explicit opt-in. --clear-integrations is explicit.
+    if [[ "$CLEAR_INTEGRATIONS" == "1" ]]; then
+      INTEGRATIONS_CSV=""
+    elif [[ -z "$INTEGRATIONS_CSV" && "$state" == "installed" ]]; then
+      while IFS= read -r existing_id; do
+        [[ -n "$existing_id" ]] || continue
+        if [[ -z "$INTEGRATIONS_CSV" ]]; then
+          INTEGRATIONS_CSV="$existing_id"
+        else
+          INTEGRATIONS_CSV="$INTEGRATIONS_CSV,$existing_id"
+        fi
+      done < <(ai_manifest_integrations "$TARGET")
+    fi
+
+    effective_profile="$PROFILE"
+    if [[ "$ACTION" == "update" && "$PROFILE_EXPLICIT" == "0" ]]; then
+      recorded="$(ai_manifest_field "$TARGET" profile)"
+      [[ -n "$recorded" ]] && effective_profile="$recorded"
+    fi
+    install_date="$(date -u +%Y-%m-%d 2>/dev/null || printf 'TBD')"
+    if [[ "$state" == "installed" ]]; then
+      recorded_date="$(ai_manifest_field "$TARGET" install_date)"
+      [[ -n "$recorded_date" ]] && install_date="$recorded_date"
+    fi
+
+    if [[ "$DRY_RUN" == "1" ]]; then
+      ai_plan_init || exit "$AI_EXIT_ERROR"
+      ai_describe_plan "$TARGET" "$effective_profile" "$VERSION" "$state"
+      if ai_plan_install "$AI_ROOT" "$TARGET" "$effective_profile" "$VERSION" \
+          "$install_date" "$FORCE" "$INTEGRATIONS_CSV"; then
+        if [[ "$state" == "installed" ]]; then
+          ai_plan_update_orphans "$TARGET" "$FORCE" || {
+            ai_plan_cleanup
+            exit "$AI_EXIT_VALIDATION"
+          }
+        fi
+        ai_plan_report
+        if [[ "$(ai_count_conflicts)" -gt 0 ]]; then
+          ai_warn "conflicts detected; install would exit 5 without --force"
+          ai_plan_cleanup
+          exit "$AI_EXIT_CONFLICT"
+        fi
+        ai_plan_cleanup
+        ai_log "dry-run complete; no files were written"
+        exit "$AI_EXIT_OK"
+      fi
+      ai_plan_cleanup
+      exit "$AI_EXIT_VALIDATION"
+    fi
+
+    for id in ${INTEGRATIONS_CSV//,/ }; do
+      ai_warn_if_not_applicable "$TARGET" "$AI_ROOT" "$id"
+    done
+
+    ai_install "$AI_ROOT" "$TARGET" "$effective_profile" "$VERSION" \
+      "$install_date" "$INTEGRATIONS_CSV" "$FORCE" "$CLEAR_INTEGRATIONS"
+    rc=$?
+    [[ "$rc" == "0" ]] && exit "$AI_EXIT_OK"
+    exit "$rc"
+    ;;
+
+  remove)
+    ai_validate_target "$TARGET" || exit "$AI_EXIT_PREFLIGHT"
+    installed_manifest="$(ai_installed_manifest_path "$TARGET")"
+    [[ -f "$installed_manifest" ]] || {
+      ai_error "cannot remove: no installation manifest at $TARGET"
+      exit "$AI_EXIT_PREFLIGHT"
+    }
+    ai_validate_installed_manifest "$installed_manifest" || exit "$AI_EXIT_VALIDATION"
+
+    if [[ "$DRY_RUN" == "1" ]]; then
+      ai_plan_init || exit "$AI_EXIT_ERROR"
+      ai_plan_remove "$TARGET" "$FORCE" || {
+        remove_rc=$?
+        ai_plan_cleanup
+        exit "$remove_rc"
+      }
+      remove_profile="$(ai_manifest_field "$TARGET" profile)"
+      remove_version="$(ai_manifest_field "$TARGET" framework_version)"
+      ai_describe_plan "$TARGET" "${remove_profile:-unknown}" "${remove_version:-unknown}" "installed"
+      ai_plan_report
+      if [[ "$(ai_count_conflicts)" -gt 0 ]]; then
+        ai_warn "conflicts detected; remove would exit 5 without resolving them"
+        ai_plan_cleanup
+        exit "$AI_EXIT_CONFLICT"
+      fi
+      ai_plan_cleanup
+      ai_log "dry-run complete; no files were written"
+      exit "$AI_EXIT_OK"
+    fi
+
+    ai_plan_init || exit "$AI_EXIT_ERROR"
+    ai_uninstall "$TARGET" "$FORCE"
+    rc=$?
+    exit "$rc"
+    ;;
+esac

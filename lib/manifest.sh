@@ -1,0 +1,228 @@
+#!/usr/bin/env bash
+# shellcheck shell=bash
+# Manifest I/O. JSON is written in a canonical one-record-per-line form so a
+# Bash-first CLI can read it with sed/awk without requiring jq or Python.
+# All paths are validated with ai_safe_relative before being stored.
+
+AI_MANIFEST_SCHEMA=1
+AI_MANIFEST_FILES=()
+AI_MANIFEST_HOOKS=()
+AI_MANIFEST_INTEGRATIONS=()
+
+ai_source_manifest_path() {
+  printf '%s/config/manifest.json\n' "$1"
+}
+
+ai_integrations_manifest_path() {
+  printf '%s/config/integrations.json\n' "$1"
+}
+
+ai_installed_manifest_path() {
+  printf '%s/.agentic/manifest.json\n' "$1"
+}
+
+ai_load_source_manifest() {
+  local root="$1" file
+  file="$(ai_source_manifest_path "$root")"
+  [[ -s "$file" ]] || {
+    ai_error "missing source manifest: ${file#$root/}"
+    return 1
+  }
+  grep -q '"schema": "1"' "$file" || {
+    ai_error "unsupported source manifest schema: $file"
+    return 1
+  }
+  printf '%s\n' "$file"
+}
+
+# Print src|dst|kind|render for every entry selected by the profile.
+# The profile manifest is authoritative; the inventory registry is validated
+# against it by ai_validate_profiles before any install is planned.
+ai_manifest_entries() {
+  local manifest="$1" profile="$2" root
+  root="$(cd "$(dirname "$manifest")/.." && pwd)"
+  ai_profile_entries "$root" "$profile"
+}
+
+# Validate every source path in the manifest before planning anything.
+ai_validate_source_entries() {
+  local root="$1" manifest="$2"
+  local line src dst kind profiles render rc=0
+  while IFS= read -r line; do
+    IFS='|' read -r src dst kind profiles render <<< "$line"
+    if ! ai_safe_relative "$src" || ! ai_safe_relative "$dst"; then
+      ai_error "unsafe manifest path: $src -> $dst"
+      rc=1
+      continue
+    fi
+    if [[ "$kind" != "managed" && "$kind" != "owned" ]]; then
+      ai_error "unknown manifest kind '$kind' for $dst"
+      rc=1
+    fi
+    if [[ "$render" != "raw" && "$render" != "render" ]]; then
+      ai_error "unknown manifest render mode '$render' for $dst"
+      rc=1
+    fi
+    [[ -f "$root/$src" && -s "$root/$src" ]] || {
+      ai_error "manifest source missing or empty: $src"
+      rc=1
+    }
+  done < <(sed -n 's/.*{"entry":"\([^"]*\)".*/\1/p' "$manifest")
+  return "$rc"
+}
+
+ai_manifest_reset() {
+  AI_MANIFEST_FILES=()
+  AI_MANIFEST_HOOKS=()
+  AI_MANIFEST_INTEGRATIONS=()
+}
+
+ai_manifest_add_file() {
+  local dst="$1" hash="$2" kind="$3" mode="$4"
+  AI_MANIFEST_FILES+=("$dst|$hash|$kind|$mode")
+}
+
+ai_manifest_add_hook() {
+  local name="$1" owner="$2" hash="$3"
+  AI_MANIFEST_HOOKS+=("$name|$owner|$hash")
+}
+
+ai_manifest_add_integration() {
+  AI_MANIFEST_INTEGRATIONS+=("$1")
+}
+
+# Write the installed manifest. Called only after a successful apply.
+ai_manifest_write() {
+  local target="$1" version="$2" profile="$3" date="$4" installed_at="$5"
+  local dir="$target/.agentic" f tmp record first=1
+  [[ -L "$dir" ]] && {
+    ai_error "state directory is a symlink: $dir"
+    return 1
+  }
+  mkdir -p "$dir" || return 1
+  f="$dir/manifest.json"
+  tmp="$dir/.manifest.json.tmp.$$"
+
+  {
+    printf '{\n'
+    printf '  "schema": "%s",\n' "$AI_MANIFEST_SCHEMA"
+    printf '  "framework_version": "%s",\n' "$version"
+    printf '  "profile": "%s",\n' "$profile"
+    printf '  "install_date": "%s",\n' "$date"
+    printf '  "installed_at": "%s",\n' "$installed_at"
+    printf '  "integrations": [\n'
+    for record in "${AI_MANIFEST_INTEGRATIONS[@]}"; do
+      ((first == 1)) || printf ',\n'
+      printf '    {"integration":"%s"}' "$record"
+      first=0
+    done
+    ((first == 1)) || printf '\n'
+    printf '  ],\n'
+    printf '  "files": [\n'
+    first=1
+    for record in "${AI_MANIFEST_FILES[@]}"; do
+      ((first == 1)) || printf ',\n'
+      printf '    {"file":"%s"}' "$record"
+      first=0
+    done
+    ((first == 1)) || printf '\n'
+    printf '  ],\n'
+    printf '  "hooks": [\n'
+    first=1
+    for record in "${AI_MANIFEST_HOOKS[@]}"; do
+      ((first == 1)) || printf ',\n'
+      printf '    {"hook":"%s"}' "$record"
+      first=0
+    done
+    ((first == 1)) || printf '\n'
+    printf '  ]\n'
+    printf '}\n'
+  } > "$tmp" || {
+    rm -f "$tmp"
+    return 1
+  }
+
+  if ! ai_validate_installed_manifest "$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+
+  # An idempotent re-run must not rewrite an identical manifest.
+  if [[ -f "$f" ]] && cmp -s "$tmp" "$f"; then
+    rm -f "$tmp"
+    return 0
+  fi
+  mv "$tmp" "$f" || {
+    rm -f "$tmp"
+    return 1
+  }
+  return 0
+}
+
+ai_validate_installed_manifest() {
+  local f="$1"
+  [[ -s "$f" ]] || {
+    ai_error "installed manifest is empty"
+    return 1
+  }
+  # Canonical JSON shape plus a balanced closing brace.
+  grep -q '"schema": "1"' "$f" || {
+    ai_error "installed manifest has an unsupported schema"
+    return 1
+  }
+  [[ "$(tail -n 1 "$f")" == "}" ]] || {
+    ai_error "installed manifest is truncated"
+    return 1
+  }
+  # Record widths differ by type: file=4, hook=3, integration=1 fields.
+  local line fields
+  while IFS= read -r line; do
+    fields="$(awk -F'|' '{print NF}' <<< "$line")"
+    [[ "$fields" == "4" ]] || {
+      ai_error "malformed installed-manifest file record: $line"
+      return 1
+    }
+  done < <(sed -n 's/.*{"file":"\([^"]*\)".*/\1/p' "$f")
+  while IFS= read -r line; do
+    fields="$(awk -F'|' '{print NF}' <<< "$line")"
+    [[ "$fields" == "3" ]] || {
+      ai_error "malformed installed-manifest hook record: $line"
+      return 1
+    }
+  done < <(sed -n 's/.*{"hook":"\([^"]*\)".*/\1/p' "$f")
+  while IFS= read -r line; do
+    [[ "$line" != *"|"* ]] || {
+      ai_error "malformed installed-manifest integration record: $line"
+      return 1
+    }
+  done < <(sed -n 's/.*{"integration":"\([^"]*\)".*/\1/p' "$f")
+  return 0
+}
+
+ai_manifest_field() {
+  local target="$1" field="$2" f
+  f="$(ai_installed_manifest_path "$target")"
+  [[ -f "$f" ]] || return 1
+  sed -n "s/.*\"$field\": \"\([^\"]*\)\".*/\1/p" "$f" | head -n 1
+}
+
+ai_manifest_files() {
+  local target="$1" f
+  f="$(ai_installed_manifest_path "$target")"
+  [[ -f "$f" ]] || return 0
+  sed -n 's/.*{"file":"\([^"]*\)".*/\1/p' "$f"
+}
+
+ai_manifest_hooks() {
+  local target="$1" f
+  f="$(ai_installed_manifest_path "$target")"
+  [[ -f "$f" ]] || return 0
+  sed -n 's/.*{"hook":"\([^"]*\)".*/\1/p' "$f"
+}
+
+ai_manifest_integrations() {
+  local target="$1" f
+  f="$(ai_installed_manifest_path "$target")"
+  [[ -f "$f" ]] || return 0
+  sed -n 's/.*{"integration":"\([^"]*\)".*/\1/p' "$f"
+}
