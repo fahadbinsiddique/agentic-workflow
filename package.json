@@ -1,0 +1,40 @@
+{
+  "name": "agentic-engineering-framework",
+  "version": "0.1.0",
+  "description": "Universal, manifest-driven agentic engineering framework installer (agentic-init).",
+  "license": "MIT",
+  "author": "Agentic Engineering Framework contributors",
+  "type": "commonjs",
+  "bin": {
+    "agentic-init": "./bin/agentic-init"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "config",
+    "profiles",
+    "framework",
+    "adapters",
+    "docs",
+    "VERSION",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=14.0.0"
+  },
+  "scripts": {
+    "test": "bash tests/run-tests.sh",
+    "check": "bash bin/agentic-init --check"
+  },
+  "keywords": [
+    "agentic",
+    "cli",
+    "installer",
+    "framework"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/example/agentic-engineering-framework"
+  }
+}

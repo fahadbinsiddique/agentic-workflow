@@ -4,6 +4,18 @@ All notable changes to the framework are documented here. Format: [Keep a Change
 
 Target-project changes belong to that project's `docs/CHANGELOG.md`, not this file.
 
+## [Unreleased]
+
+### Added
+
+- Step 1 npm packaging: `package.json` with `bin.agentic-init`, strict `files` allowlist, and executable `bin/agentic-init` with symlink-safe path resolution.
+- Verified local install flow (`npm pack` + isolated temp install) and symlink-on-PATH invocation of `agentic-init`.
+- Step 2 workflow readiness: documented optional-tool opt-in boundaries (FKI-011) and starter/discovery flow guidance; no external tool is installed or executed automatically.
+
+### Changed
+
+- Documentation aligned for npm-based local installation and temp-project smoke testing.
+
 ## [0.1.0] - 2026-11-26
 
 ### Added

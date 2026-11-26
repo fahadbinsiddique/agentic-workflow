@@ -46,9 +46,24 @@ docs/         framework architecture and CLI documentation
 - [Environment and portability](docs/ENVIRONMENT.md)
 - [Release readiness](docs/RELEASE_READINESS.md)
 
+## Installation via npm (local)
+
+```bash
+npm pack
+npm install -g ./agentic-engineering-framework-*.tgz
+agentic-init --help
+```
+
+Or install into a project without global install:
+
+```bash
+npm install ./agentic-engineering-framework-*.tgz
+./node_modules/.bin/agentic-init .
+```
+
 ## Current next steps
 
-`v0.1.0` is the initial public release from the verified Linux host. macOS, WSL, Windows, static-analysis tooling, and live adapter enforcement are **not** covered; these limits are tracked in `framework/docs/KNOWN_ISSUES.md`. Optional external tools remain declaration-only.
+`v0.1.0` is the initial public release from the verified Linux host. npm packaging and symlink-safe `bin` resolution are verified locally. macOS, WSL, Windows, static-analysis tooling, and live adapter enforcement are **not** covered; these limits are tracked in `framework/docs/KNOWN_ISSUES.md`. Optional external tools remain declaration-only (FKI-011).
 
 ## License
 
