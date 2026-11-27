@@ -10,11 +10,15 @@ Target-project changes belong to that project's `docs/CHANGELOG.md`, not this fi
 
 - Step 1 npm packaging: `package.json` with `bin.agentic-init`, strict `files` allowlist, and executable `bin/agentic-init` with symlink-safe path resolution.
 - Verified local install flow (`npm pack` + isolated temp install) and symlink-on-PATH invocation of `agentic-init`.
-- Step 2 workflow readiness: documented optional-tool opt-in boundaries (FKI-011) and starter/discovery flow guidance; no external tool is installed or executed automatically.
+- Step 2 skill funnel: `--list-skills`, `--skills ID1,ID2...`, `--activate-skills` (interactive with non-interactive fallback), `lib/skills.sh` registry, manifest `skills` array with `enabled` status, `.agentic/SKILLS.md` advisory doc with contextual external integration suggestions.
+- Nine skills tracked in manifest: `backend-api`, `code-review`, `database-migration`, `debugging`, `feature-development`, `frontend-development`, `project-audit`, `release-check`, `security-audit`.
 
 ### Changed
 
 - Documentation aligned for npm-based local installation and temp-project smoke testing.
+- `docs/CLI.md` and `docs/INSTALL.md` updated with skill selection examples.
+- Installer and manifest libraries updated for skill-aware install/update/remove.
+- Tests: `tests/skills/skills-funnel.sh` (new suite), `tests/run-tests.sh` registered.
 
 ## [0.1.0] - 2026-11-26
 

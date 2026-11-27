@@ -8,6 +8,7 @@ AI_MANIFEST_SCHEMA=1
 AI_MANIFEST_FILES=()
 AI_MANIFEST_HOOKS=()
 AI_MANIFEST_INTEGRATIONS=()
+AI_MANIFEST_SKILLS=()
 
 ai_source_manifest_path() {
   printf '%s/config/manifest.json\n' "$1"
@@ -75,6 +76,7 @@ ai_manifest_reset() {
   AI_MANIFEST_FILES=()
   AI_MANIFEST_HOOKS=()
   AI_MANIFEST_INTEGRATIONS=()
+  AI_MANIFEST_SKILLS=()
 }
 
 ai_manifest_add_file() {
@@ -89,6 +91,11 @@ ai_manifest_add_hook() {
 
 ai_manifest_add_integration() {
   AI_MANIFEST_INTEGRATIONS+=("$1")
+}
+
+ai_manifest_add_skill() {
+  local id="$1" enabled="${2:-true}"
+  AI_MANIFEST_SKILLS+=("$id|$enabled")
 }
 
 # Write the installed manifest. Called only after a successful apply.
@@ -114,6 +121,16 @@ ai_manifest_write() {
     for record in "${AI_MANIFEST_INTEGRATIONS[@]}"; do
       ((first == 1)) || printf ',\n'
       printf '    {"integration":"%s"}' "$record"
+      first=0
+    done
+    ((first == 1)) || printf '\n'
+    printf '  ],\n'
+    printf '  "skills": [\n'
+    first=1
+    for record in "${AI_MANIFEST_SKILLS[@]}"; do
+      ((first == 1)) || printf ',\n'
+      IFS='|' read -r id enabled <<< "$record"
+      printf '    {"id":"%s","enabled":%s}' "$id" "$enabled"
       first=0
     done
     ((first == 1)) || printf '\n'
@@ -196,6 +213,12 @@ ai_validate_installed_manifest() {
       return 1
     }
   done < <(sed -n 's/.*{"integration":"\([^"]*\)".*/\1/p' "$f")
+  while IFS= read -r line; do
+    [[ "$line" == *"|"* ]] || {
+      ai_error "malformed installed-manifest skill record: $line"
+      return 1
+    }
+  done < <(sed -n 's/.*{"id":"\([^"]*\)","enabled":\([^}]*\)}.*/\1|\2/p' "$f")
   return 0
 }
 
@@ -225,4 +248,20 @@ ai_manifest_integrations() {
   f="$(ai_installed_manifest_path "$target")"
   [[ -f "$f" ]] || return 0
   sed -n 's/.*{"integration":"\([^"]*\)".*/\1/p' "$f"
+}
+
+ai_manifest_skills() {
+  local target="$1" f
+  f="$(ai_installed_manifest_path "$target")"
+  [[ -f "$f" ]] || return 0
+  sed -n 's/.*{"id":"\([^"]*\)","enabled":\([^}]*\)}.*/\1|\2/p' "$f"
+}
+
+ai_manifest_skill_enabled() {
+  local target="$1" skill_id="$2" line
+  while IFS= read -r line; do
+    IFS='|' read -r id enabled <<< "$line"
+    [[ "$id" == "$skill_id" && "$enabled" == "true" ]] && return 0
+  done < <(ai_manifest_skills "$target")
+  return 1
 }
