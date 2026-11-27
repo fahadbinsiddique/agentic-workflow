@@ -9,11 +9,13 @@ Invoke the CLI from the framework checkout with `bash bin/agentic-init [TARGET] 
 | `--help`, `-h` | Print usage, exit `0`. |
 | `--version`, `-V` | Print `agentic-init` followed by the value in `VERSION`, exit `0`. |
 | `--check` | Validate the framework tree, registries, profiles, adapter includes, and hook sources, exit `0` or `6`. |
-| `--status [TARGET]` | Report installed version, profile, and file/hook/integration counts, exit `0` or `4`. |
+| `--status [TARGET]` | Report installed version, profile, and file/hook/integration/skill counts, exit `0` or `4`. |
 | `--detect [TARGET]` | Print read-only stack/workspace evidence, exit `0`, `2`, `4`, or `6`. It never writes or selects a stack. |
 | `--list-integrations` | List optional tools and their manual commands, exit `0`. |
+| `--list-skills` | List installed skills with activation conditions, exit `0`. |
+| `--activate-skills [TARGET]` | Interactive skill selection funnel (enable/disable/skip). Non-interactive fallback: lists skills and exits `0`. |
 | `TARGET` (default action) | Install the selected profile. |
-| `--update` | Refresh an installation, preserving recorded profile and integration declarations unless changed explicitly. |
+| `--update` | Refresh an installation, preserving recorded profile, integration, and skill declarations unless changed explicitly. |
 | `--remove` | Plan, back up, and remove the recorded installation. |
 
 Exactly one action is allowed. Combining actions, or adding an install modifier to an inspection action, is a usage error (`2`).
@@ -27,11 +29,12 @@ Exactly one action is allowed. Combining actions, or adding an install modifier 
 | `--dry-run` | Print the full plan without writing. For update/remove it is the same plan a real run applies. |
 | `--force` | Back up and replace conflicting owned files. Never bypasses hard conflicts. |
 | `--with ID` | Record an explicit opt-in for a declaration-only integration; repeatable. |
+| `--skills ID1,ID2...` | Select specific skills to install (comma-separated, repeatable). Default: all skills for the profile. |
 | `--clear-integrations` | Remove all recorded integration declarations and the advisory note. |
 | `--no-hooks` | Skip hook installation/chaining; existing hook records are carried forward for later removal. |
 | `--` | Treat remaining arguments as the target path, including dash-prefixed relative names. |
 
-Integration declarations are sticky across updates. Use `--clear-integrations` to remove them.
+Integration and skill declarations are sticky across updates. Use `--clear-integrations` to remove integrations; use `--skills` to change the skill set.
 
 ## Exit codes
 
@@ -54,5 +57,9 @@ Integration declarations are sticky across updates. Use `--clear-integrations` t
 On a Git work tree, `pre-commit` and `pre-push` are installed. Existing hooks are chained via a managed wrapper and restored on removal; symlinked hooks are skipped. Non-Git targets install successfully with zero hooks and warnings.
 
 `graphify`, `superpowers`, `taste-skill`, and `ui-ux-pro-max` are listed by `--list-integrations` and can be declared with `--with`. `agentic-init` never downloads, installs, executes, or wires them into hooks or canonical instruction files. The advisory note is written only to `.agentic/INTEGRATIONS.md`.
+
+## Skills
+
+Nine skills are installed by `core`, `full`, and `enterprise` profiles: `backend-api`, `code-review`, `database-migration`, `debugging`, `feature-development`, `frontend-development`, `project-audit`, `release-check`, `security-audit`. Use `--list-skills` to see activation conditions. Filter with `--skills backend-api,debugging` to install a subset. Use `--activate-skills` for an interactive funnel that writes `.agentic/SKILLS.md` with contextual external integration suggestions. Skills are advisory; they do not modify `AGENTS.md`, hooks, or quality gates.
 
 For deeper behavior details, see `framework/docs/CLI_REFERENCE.md` in the checkout; it is installed into targets by the `core`, `full`, and `enterprise` profiles.

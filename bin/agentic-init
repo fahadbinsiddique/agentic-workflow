@@ -24,7 +24,7 @@ fi
 # shellcheck source=/dev/null
 source "$AI_ROOT/lib/common.sh" || exit 1
 
-for _ai_lib in validator profiles backup manifest render merge hooks integrations detector installer; do
+for _ai_lib in validator profiles backup manifest render merge hooks integrations detector installer skills; do
   if [[ ! -r "$AI_ROOT/lib/$_ai_lib.sh" ]]; then
     ai_error "missing library: lib/$_ai_lib.sh"
     exit "$AI_EXIT_ERROR"
@@ -47,6 +47,8 @@ Inspection:
   --status             Report the installation state of TARGET
   --detect             Report read-only stack/workspace evidence with confidence
   --list-integrations  List optional external skills/tools (declaration only)
+  --list-skills        List installed skills with activation conditions
+  --activate-skills    Interactive skill selection funnel (enables/disables)
 
 Mutating actions:
   (no action)          Install the selected profile
@@ -62,13 +64,15 @@ Options:
   --dry-run            Print the full plan without writing
   --force              Back up and replace conflicting owned files
   --with ID            Opt in to an external integration (repeatable)
+  --skills ID1,ID2...  Select specific skills to install (comma-separated, repeatable)
   --clear-integrations Remove all recorded integration declarations
   --no-hooks           Skip Git hook installation/chaining
   -h, --help           Show this help and exit
   -V, --version        Show the framework version and exit
 
 External tools are never downloaded, installed, or executed. --with only
-records an explicit declaration and an advisory note.
+records an explicit declaration and an advisory note. --skills filters
+the installed skill set; default is all skills for the profile.
 
 Exit codes:
   0 success      1 general error   2 usage error    3 not implemented
@@ -96,6 +100,7 @@ FORCE=0
 HOOKS_ENABLED=1
 INTEGRATIONS_CSV=""
 CLEAR_INTEGRATIONS=0
+SKILLS_CSV=""
 
 add_integration() {
   local id="$1"
@@ -111,6 +116,23 @@ add_integration() {
     INTEGRATIONS_CSV="$id"
   else
     INTEGRATIONS_CSV="$INTEGRATIONS_CSV,$id"
+  fi
+}
+
+add_skill() {
+  local id="$1"
+  ai_skill_valid "$id" || {
+    ai_error "unknown skill: $id (try --list-skills)"
+    exit "$AI_EXIT_USAGE"
+  }
+  [[ ",$SKILLS_CSV," == *",$id,"* ]] && {
+    ai_error "duplicate skill: $id"
+    exit "$AI_EXIT_USAGE"
+  }
+  if [[ -z "$SKILLS_CSV" ]]; then
+    SKILLS_CSV="$id"
+  else
+    SKILLS_CSV="$SKILLS_CSV,$id"
   fi
 }
 
@@ -137,6 +159,8 @@ while (($#)); do
     --status)     set_action status; shift ;;
     --detect)     set_action detect; shift ;;
     --list-integrations) set_action integrations; shift ;;
+    --list-skills)     set_action skills; shift ;;
+    --activate-skills) set_action activate-skills; shift ;;
     --update)     set_action update; shift ;;
     --remove)     set_action remove; shift ;;
     --dry-run)    DRY_RUN=1; shift ;;
@@ -149,6 +173,21 @@ while (($#)); do
         exit "$AI_EXIT_USAGE"
       fi
       add_integration "$2"
+      shift 2
+      ;;
+    --skills)
+      if (($# < 2)); then
+        ai_error "--skills requires a comma-separated list of skill ids"
+        exit "$AI_EXIT_USAGE"
+      fi
+      old_ifs="$IFS"
+      IFS=','
+      for id in $2; do
+        IFS="$old_ifs"
+        add_skill "$id"
+        IFS=','
+      done
+      IFS="$old_ifs"
       shift 2
       ;;
     --core)       PROFILE="core"; PROFILE_EXPLICIT=1; shift ;;
@@ -261,6 +300,23 @@ case "$ACTION" in
     exit "$AI_EXIT_OK"
     ;;
 
+  skills)
+    ai_list_skills "$AI_ROOT" || exit "$AI_EXIT_VALIDATION"
+    exit "$AI_EXIT_OK"
+    ;;
+
+  activate-skills)
+    # Non-interactive fallback: if not a TTY, show skills list and exit 0
+    if [[ ! -t 0 ]] || [[ ! -t 1 ]]; then
+      ai_log "stdin is not a terminal; running in non-interactive mode"
+      ai_list_skills "$AI_ROOT"
+      ai_log "Run with a TTY for interactive skill selection, or use --skills ID1,ID2..."
+      exit "$AI_EXIT_OK"
+    fi
+    ai_activate_skills_funnel "$AI_ROOT" "$TARGET" || exit "$AI_EXIT_VALIDATION"
+    exit "$AI_EXIT_OK"
+    ;;
+
   status)
     ai_validate_target "$TARGET" || exit "$AI_EXIT_PREFLIGHT"
     state="$(ai_install_state "$TARGET")"
@@ -274,8 +330,9 @@ case "$ACTION" in
         file_count="$(ai_manifest_files "$TARGET" | wc -l | tr -d ' ')"
         hook_count="$(ai_manifest_hooks "$TARGET" | wc -l | tr -d ' ')"
         integration_count="$(ai_manifest_integrations "$TARGET" | wc -l | tr -d ' ')"
+        skill_count="$(ai_manifest_skills "$TARGET" | wc -l | tr -d ' ')"
         ai_log "$TARGET: installed (framework $installed_version, profile $installed_profile)"
-        ai_log "files=$file_count hooks=$hook_count integrations=$integration_count (declaration only)"
+        ai_log "files=$file_count hooks=$hook_count integrations=$integration_count (declaration only) skills=$skill_count"
         ;;
       *)
         ai_warn "$TARGET: .agentic exists without a readable manifest"
@@ -323,6 +380,19 @@ case "$ACTION" in
       done < <(ai_manifest_integrations "$TARGET")
     fi
 
+    # Skill declarations are sticky: an update without --skills must not
+    # silently drop a prior explicit opt-in. Use --skills to override.
+    if [[ -z "$SKILLS_CSV" && "$state" == "installed" ]]; then
+      while IFS= read -r existing_id; do
+        [[ -n "$existing_id" ]] || continue
+        if [[ -z "$SKILLS_CSV" ]]; then
+          SKILLS_CSV="$existing_id"
+        else
+          SKILLS_CSV="$SKILLS_CSV,$existing_id"
+        fi
+      done < <(ai_manifest_skills "$TARGET" | cut -d'|' -f1)
+    fi
+
     effective_profile="$PROFILE"
     if [[ "$ACTION" == "update" && "$PROFILE_EXPLICIT" == "0" ]]; then
       recorded="$(ai_manifest_field "$TARGET" profile)"
@@ -338,7 +408,7 @@ case "$ACTION" in
       ai_plan_init || exit "$AI_EXIT_ERROR"
       ai_describe_plan "$TARGET" "$effective_profile" "$VERSION" "$state"
       if ai_plan_install "$AI_ROOT" "$TARGET" "$effective_profile" "$VERSION" \
-          "$install_date" "$FORCE" "$INTEGRATIONS_CSV"; then
+          "$install_date" "$FORCE" "$INTEGRATIONS_CSV" "$SKILLS_CSV"; then
         if [[ "$state" == "installed" ]]; then
           ai_plan_update_orphans "$TARGET" "$FORCE" || {
             ai_plan_cleanup
@@ -364,7 +434,7 @@ case "$ACTION" in
     done
 
     ai_install "$AI_ROOT" "$TARGET" "$effective_profile" "$VERSION" \
-      "$install_date" "$INTEGRATIONS_CSV" "$FORCE" "$CLEAR_INTEGRATIONS"
+      "$install_date" "$INTEGRATIONS_CSV" "$FORCE" "$CLEAR_INTEGRATIONS" "$SKILLS_CSV"
     rc=$?
     [[ "$rc" == "0" ]] && exit "$AI_EXIT_OK"
     exit "$rc"

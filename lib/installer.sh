@@ -81,7 +81,7 @@ ai_count_conflicts() {
 # Build the complete plan without writing to the target.
 ai_plan_install() {
   local root="$1" target="$2" profile="$3" version="$4" date="$5"
-  local force="$6" integrations_csv="$7"
+  local force="$6" integrations_csv="$7" skills_csv="${8:-}"
   local manifest desired_hash current_hash current_or_merged
   local line src dst kind render desired merged reason n=0
 
@@ -89,8 +89,22 @@ ai_plan_install() {
   ai_validate_source_entries "$root" "$manifest" || return 1
   ai_render_init_context "$target" "$version" "$date"
 
+  # If skills_csv is provided, build a lookup set for fast filtering
+  local skills_lookup=""
+  if [[ -n "$skills_csv" ]]; then
+    skills_lookup=",$skills_csv,"
+  fi
+
   while IFS= read -r line; do
     IFS='|' read -r src dst kind render <<< "$line"
+
+    # Filter skills if skills_csv is provided
+    if [[ -n "$skills_csv" && "$dst" == .agents/skills/*/SKILL.md ]]; then
+      local skill_id="${dst#.agents/skills/}"
+      skill_id="${skill_id%%/*}"
+      [[ "$skills_lookup" == *",$skill_id,"* ]] || continue
+    fi
+
     n=$((n + 1))
     desired="$AI_TEMP/desired.$n"
     merged="$AI_TEMP/merged.$n"
@@ -451,6 +465,7 @@ ai_apply_plan() {
   local root="$1" target="$2" profile="$3" version="$4" date="$5"
   local installed_at="$6" integrations_csv="$7" force="$8"
   local clear_integrations="${9:-$AI_CLEAR_INTEGRATIONS}"
+  local skills_csv="${10:-}"
   local backup_name backup_dir state_dir record action kind dst src reason
   local n=0 desired merged final_source executable hook_record name owner hash
   local doc tmpdoc backed
@@ -622,6 +637,37 @@ ai_apply_plan() {
     mkdir -p "$state_dir" || { ai_rollback "$target" "$backup_dir"; return $?; }
     AI_CREATED_DIRS+=("$state_dir")
   fi
+
+  # Add skills to manifest from installed skill entries
+  if [[ -n "$skills_csv" ]]; then
+    local old_ifs="$IFS" id
+    IFS=','
+    for id in $skills_csv; do
+      IFS="$old_ifs"
+      ai_skill_valid "$id" && ai_manifest_add_skill "$id" "true"
+      IFS=','
+    done
+    IFS="$old_ifs"
+  else
+    # Default: all skills in plan (backward compatible)
+    local skill_dst
+    for record in "${AI_PLAN[@]}"; do
+      IFS='|' read -r action kind dst src reason <<< "$record"
+      if [[ "$action" != "INTEGRATION" && "$dst" == .agents/skills/*/SKILL.md ]]; then
+        skill_dst="${dst#.agents/skills/}"
+        skill_dst="${skill_dst%%/*}"
+        ai_manifest_add_skill "$skill_dst" "true"
+      fi
+    done
+  fi
+
+  # Write skills advisory document
+  if [[ -n "$skills_csv" ]]; then
+    ai_write_skills_doc "$target" "$root" "$skills_csv" >/dev/null || {
+      ai_rollback "$target" "$backup_dir"; return $?;
+    }
+  fi
+
   ai_manifest_write "$target" "$version" "$profile" "$date" "$installed_at" || {
     ai_rollback "$target" "$backup_dir"; return $?;
   }
@@ -639,13 +685,14 @@ ai_apply_plan() {
 
 ai_install() {
   local root="$1" target="$2" profile="$3" version="$4" date="$5"
-  local installed_at integrations_csv force existing_at clear_integrations installed_manifest
+  local installed_at integrations_csv force existing_at clear_integrations installed_manifest skills_csv
 
   HOOKS_ENABLED="${HOOKS_ENABLED:-1}"
   installed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || printf 'unknown-time')"
   integrations_csv="$6"
   force="$7"
   clear_integrations="${8:-0}"
+  skills_csv="${9:-}"
   installed_manifest="$(ai_installed_manifest_path "$target")"
 
   if [[ -f "$installed_manifest" ]]; then
@@ -655,7 +702,7 @@ ai_install() {
   fi
 
   ai_plan_init || return "$AI_EXIT_ERROR"
-  if ! ai_plan_install "$root" "$target" "$profile" "$version" "$date" "$force" "$integrations_csv"; then
+  if ! ai_plan_install "$root" "$target" "$profile" "$version" "$date" "$force" "$integrations_csv" "$skills_csv"; then
     ai_plan_cleanup
     return "$AI_EXIT_VALIDATION"
   fi
@@ -674,7 +721,7 @@ ai_install() {
   fi
 
   ai_apply_plan "$root" "$target" "$profile" "$version" "$date" \
-    "$installed_at" "$integrations_csv" "$force" "$clear_integrations"
+    "$installed_at" "$integrations_csv" "$force" "$clear_integrations" "$skills_csv"
   local rc=$?
   ai_plan_cleanup
   return "$rc"

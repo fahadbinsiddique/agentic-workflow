@@ -29,6 +29,7 @@ suites=(
   tests/profiles/p8-switches.sh
   tests/updater/p8-lifecycle.sh
   tests/integrations/p8-optional-tools.sh
+  tests/skills/skills-funnel.sh
 )
 
 suite_fail=0

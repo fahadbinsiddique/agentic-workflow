@@ -25,6 +25,23 @@ bash bin/agentic-init /path/to/existing/project
 
 The default profile is `core`. Choose another with `--minimal`, `--full`, `--enterprise`, or `--profile NAME`. See [`PROFILES.md`](PROFILES.md).
 
+### Skill selection
+
+Nine skills are installed by default with `core`, `full`, and `enterprise` profiles. Select a subset with `--skills`:
+
+```bash
+# Install only backend-api and debugging skills
+bash bin/agentic-init /path/to/project --skills backend-api,debugging
+
+# List available skills and their activation conditions
+bash bin/agentic-init --list-skills
+
+# Interactive skill activation funnel (requires TTY)
+bash bin/agentic-init --activate-skills /path/to/project
+```
+
+Skill declarations are sticky across updates. An `--update` without `--skills` preserves the previously selected skills. Use `--skills` again to change the selection.
+
 ## Inspect and change an installation
 
 ```bash
@@ -39,7 +56,7 @@ bash bin/agentic-init --remove /path/to/project
 
 ## Safety defaults
 
-- Read-only commands (`--check`, `--status`, `--detect`, `--list-integrations`) never write to the target.
+- Read-only commands (`--check`, `--status`, `--detect`, `--list-integrations`, `--list-skills`) never write to the target.
 - A dry-run prints the exact plan that a real run would apply.
 - Conflicting files stop the operation with exit `5`; `--force` only converts owned-file conflicts into backed-up replacements. Unsafe paths, symlinked path components, and malformed records remain hard conflicts.
 - Every replacement is backed up and hash-verified. A failed apply is rolled back.
