@@ -16,6 +16,8 @@ suites=(
   tests/installer/p3-install.sh
   tests/installer/p3-hooks.sh
   tests/installer/p3-rollback.sh
+  tests/installer/p3-interrupted-install.sh
+  tests/installer/p3-journal-failclosed.sh
   tests/detector/p4-structure.sh
   tests/detector/p4-detect.sh
   tests/profiles/p5-structure.sh

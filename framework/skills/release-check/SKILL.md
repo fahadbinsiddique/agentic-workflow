@@ -1,5 +1,5 @@
 ---
-name: Release Check
+name: release-check
 description: Use when preparing a release or deployment, verifying the build, tests, migrations, security, rollback, changelog, and post-deploy health.
 ---
 

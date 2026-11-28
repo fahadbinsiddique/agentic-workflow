@@ -13,6 +13,7 @@ AI_CREATED=()
 AI_CREATED_DIRS=()
 AI_TEMP=""
 AI_MANIFEST_EXISTED=0
+AI_STATE_DIR_EXISTED=0
 AI_CLEAR_INTEGRATIONS=0
 AI_BACKUP_DIR_EXISTED=0
 
@@ -25,6 +26,7 @@ ai_plan_init() {
   AI_CREATED=()
   AI_CREATED_DIRS=()
   AI_MANIFEST_EXISTED=0
+  AI_STATE_DIR_EXISTED=0
   AI_CLEAR_INTEGRATIONS=0
   AI_BACKUP_DIR_EXISTED=0
   AI_TEMP="$(mktemp -d "${TMPDIR:-/tmp}/agentic-init-plan.XXXXXX")" || return 1
@@ -89,10 +91,15 @@ ai_plan_install() {
   ai_validate_source_entries "$root" "$manifest" || return 1
   ai_render_init_context "$target" "$version" "$date"
 
-  # If skills_csv is provided, build a lookup set for fast filtering
-  local skills_lookup=""
+  # If skills_csv is provided, build an ID-only lookup set for fast filtering.
+  # The CSV may carry id|enabled records from a previous installation.
+  local skills_lookup="" skill_id
   if [[ -n "$skills_csv" ]]; then
-    skills_lookup=",$skills_csv,"
+    while IFS= read -r skill_id; do
+      [[ -n "$skill_id" ]] || continue
+      skills_lookup="${skills_lookup:+$skills_lookup,}$skill_id"
+    done < <(ai_skill_csv_ids "$skills_csv")
+    skills_lookup=",$skills_lookup,"
   fi
 
   while IFS= read -r line; do
@@ -411,6 +418,140 @@ ai_write_dest() {
   return 0
 }
 
+# Build the pre-mutation journal from the same plan the apply loop will use.
+ai_journal_build_lines() {
+  local root="$1" target="$2" backup_name="$3" skills_csv="$4"
+  local integrations_csv="$5" clear_integrations="$6" hooks_enabled="$7"
+  local out="$AI_TEMP/journal-lines"
+  local record action kind dst src reason n=0 desired merged final_source expected backup_rel
+  local backup_digest name hook_src hash doc created
+  local integrations_expected="" skills_expected=""
+
+  # Stage the exact generated state documents before publishing the journal so
+  # recovery can prove whether a state file was changed after an interruption.
+  # These helpers accept an explicit output path and do not create target state.
+  if [[ -n "$integrations_csv" ]]; then
+    integrations_expected="$AI_TEMP/state-integrations-expected"
+    ai_write_integrations_doc "$target" "$root" "$integrations_csv" \
+      "$integrations_expected" >/dev/null || return 1
+  fi
+  if [[ -n "$skills_csv" ]]; then
+    skills_expected="$AI_TEMP/state-skills-expected"
+    ai_write_skills_doc "$target" "$root" "$skills_csv" \
+      "$skills_expected" >/dev/null || return 1
+  fi
+
+  {
+    printf 'backup_dir|.agentic/backups/%s\n' "$backup_name"
+    printf 'backup_dir_existed|%d\n' "$AI_BACKUP_DIR_EXISTED"
+    printf 'manifest_existed|%d\n' "$AI_MANIFEST_EXISTED"
+    printf 'state_dir_existed|%d\n' "$AI_STATE_DIR_EXISTED"
+    printf 'hooks_enabled|%s\n' "$hooks_enabled"
+    printf 'commit_hash|\n'
+    # Provenance for a manifest created by this transaction. Recovery may
+    # delete a generated manifest only when this digest is recorded and still
+    # matches. Legacy journals leave it blank and are handled conservatively.
+    printf 'manifest_hash|\n'
+
+    for record in "${AI_PLAN[@]}"; do
+      IFS='|' read -r action kind dst src reason <<< "$record"
+      case "$action" in
+        INTEGRATION|SKIP) continue ;;
+        ORPHAN_REMOVE|ORPHAN_STRIP)
+          backup_rel=".agentic/backups/$backup_name/$dst"
+          # ORPHAN_STRIP must record the hash of the stripped file. Without
+          # it recovery cannot distinguish a completed strip from user edits.
+          # ORPHAN_REMOVE records the pre-removal hash, which is also the hash
+          # of the backup used to reverse the removal.
+          if [[ "$action" == "ORPHAN_STRIP" ]]; then
+            expected="$(ai_hash_file "$src" 2>/dev/null || true)"
+          else
+            expected="$(ai_hash_file "$target/$dst" 2>/dev/null || true)"
+          fi
+          # Record the digest of the bytes that will be backed up. Recovery
+          # validates it before restoring; legacy records omit this field.
+          backup_digest="$(ai_hash_file "$target/$dst" 2>/dev/null || true)"
+          printf 'PLAN|%s|%s|%s|%s|%s\n' "$action" "$dst" "${expected:--}" \
+            "$backup_rel" "${backup_digest:--}"
+          continue
+          ;;
+      esac
+
+      n=$((n + 1))
+      desired="$AI_TEMP/desired.$n"
+      merged="$AI_TEMP/merged.$n"
+      if [[ "$kind" == "managed" && \
+            ( "$action" == "CREATE" || "$action" == "REPLACE" ) ]]; then
+        final_source="$merged"
+      else
+        final_source="$desired"
+      fi
+      backup_rel=".agentic/backups/$backup_name/$dst"
+      case "$action" in
+        CREATE)
+          expected="$(ai_hash_file "$final_source" 2>/dev/null || true)"
+          printf 'PLAN|CREATE|%s|%s|-|-\n' "$dst" "$expected"
+          ;;
+        REPLACE)
+          expected="$(ai_hash_file "$final_source" 2>/dev/null || true)"
+          backup_digest="$(ai_hash_file "$target/$dst" 2>/dev/null || true)"
+          printf 'PLAN|REPLACE|%s|%s|%s|%s\n' "$dst" "$expected" \
+            "$backup_rel" "${backup_digest:--}"
+          ;;
+        NOOP)
+          printf 'PLAN|NOOP|%s|-|-|-\n' "$dst"
+          ;;
+        *)
+          printf 'PLAN|%s|%s|-|-|-\n' "$action" "$dst"
+          ;;
+      esac
+    done
+
+    if [[ "$hooks_enabled" == "1" ]]; then
+      while IFS= read -r name; do
+        hook_src="$root/framework/hooks/$name"
+        hash="$(ai_hash_file "$hook_src" 2>/dev/null || true)"
+        printf 'HOOKSOURCE|%s|%s\n' "$name" "$hash"
+      done < <(ai_hook_names)
+    fi
+
+    if [[ "$clear_integrations" == "1" || -n "$integrations_csv" ]]; then
+      doc="$target/.agentic/INTEGRATIONS.md"
+      created=0
+      [[ -f "$doc" ]] || created=1
+      expected="$(ai_hash_file "$integrations_expected" 2>/dev/null || true)"
+      backup_rel="-"
+      backup_digest="-"
+      # Apply backs up an existing state file only when it will be removed or
+      # replaced with different bytes. Do not require a backup otherwise.
+      if [[ "$created" == "0" ]] && \
+         { [[ "$clear_integrations" == "1" ]] || ! cmp -s "$integrations_expected" "$doc"; }; then
+        backup_rel=".agentic/backups/$backup_name/.agentic/INTEGRATIONS.md"
+        backup_digest="$(ai_hash_file "$doc" 2>/dev/null || true)"
+        backup_digest="${backup_digest:--}"
+      fi
+      printf 'STATE|INTEGRATIONS|%s|%d|%s|%s\n' "$backup_rel" "$created" \
+        "${expected:--}" "$backup_digest"
+    fi
+    if [[ -n "$skills_csv" ]]; then
+      doc="$target/.agentic/SKILLS.md"
+      created=0
+      [[ -f "$doc" ]] || created=1
+      expected="$(ai_hash_file "$skills_expected" 2>/dev/null || true)"
+      backup_rel="-"
+      backup_digest="-"
+      if [[ "$created" == "0" ]] && ! cmp -s "$skills_expected" "$doc"; then
+        backup_rel=".agentic/backups/$backup_name/.agentic/SKILLS.md"
+        backup_digest="$(ai_hash_file "$doc" 2>/dev/null || true)"
+        backup_digest="${backup_digest:--}"
+      fi
+      printf 'STATE|SKILLS|%s|%d|%s|%s\n' "$backup_rel" "$created" \
+        "${expected:--}" "$backup_digest"
+    fi
+  } > "$out" || return 1
+  printf '%s\n' "$out"
+}
+
 ai_rollback() {
   local target="$1" backup_dir="$2" backup rel i name
   ai_error "installation failed; rolling back"
@@ -456,6 +597,7 @@ ai_rollback() {
   if [[ "$AI_MANIFEST_EXISTED" == "0" ]]; then
     rm -f "$target/.agentic/manifest.json"
   fi
+  ai_journal_remove "$target"
   ai_warn "rollback complete; no partial installation remains"
   return 1
 }
@@ -468,7 +610,7 @@ ai_apply_plan() {
   local skills_csv="${10:-}"
   local backup_name backup_dir state_dir record action kind dst src reason
   local n=0 desired merged final_source executable hook_record name owner hash
-  local doc tmpdoc backed
+  local doc tmpdoc backed manifest_tmp manifest_hash journal_lines transaction_id
 
   HOOKS_ENABLED="${HOOKS_ENABLED:-1}"
   state_dir="$target/.agentic"
@@ -486,6 +628,16 @@ ai_apply_plan() {
   backup_dir="$(ai_backup_root "$target")/$backup_name"
   AI_BACKUP_DIR_EXISTED=0
   [[ -d "$backup_dir" ]] && AI_BACKUP_DIR_EXISTED=1
+  AI_STATE_DIR_EXISTED=0
+  [[ -e "$state_dir" || -L "$state_dir" ]] && AI_STATE_DIR_EXISTED=1
+
+  # Publish the complete reverse plan before the first mutation. SIGKILL cannot
+  # be trapped, but it cannot erase this journal either.
+  journal_lines="$(ai_journal_build_lines "$root" "$target" "$backup_name" \
+    "$skills_csv" "$integrations_csv" "$clear_integrations" "$HOOKS_ENABLED")" || return 1
+  transaction_id="$(date -u +%Y%m%dT%H%M%SZ 2>/dev/null || printf 'unknown-time')-$$"
+  ai_journal_write "$target" "$journal_lines" "$transaction_id" prepared || return 1
+  ai_journal_set_field "$target" status applying || return 1
 
   ai_manifest_reset
 
@@ -611,10 +763,15 @@ ai_apply_plan() {
   fi
 
   if [[ -n "$integrations_csv" ]]; then
-    tmpdoc="$AI_TEMP/integrations-doc"
-    ai_write_integrations_doc "$target" "$root" "$integrations_csv" "$tmpdoc" >/dev/null || {
-      ai_rollback "$target" "$backup_dir"; return $?;
-    }
+    # Reuse the document staged for the journal so the written bytes always
+    # match the digest recorded before the transaction was published.
+    tmpdoc="$AI_TEMP/state-integrations-expected"
+    if [[ ! -f "$tmpdoc" ]]; then
+      tmpdoc="$AI_TEMP/integrations-doc"
+      ai_write_integrations_doc "$target" "$root" "$integrations_csv" "$tmpdoc" >/dev/null || {
+        ai_rollback "$target" "$backup_dir"; return $?;
+      }
+    fi
     if [[ -f "$doc" ]]; then
       if ! cmp -s "$tmpdoc" "$doc"; then
         backed="$(ai_create_backup "$target" ".agentic/INTEGRATIONS.md" "$backup_dir")" || {
@@ -638,16 +795,14 @@ ai_apply_plan() {
     AI_CREATED_DIRS+=("$state_dir")
   fi
 
-  # Add skills to manifest from installed skill entries
+  # Add skills to manifest from installed skill entries. Each record carries
+  # its own enabled state, so a disabled skill stays disabled across updates.
   if [[ -n "$skills_csv" ]]; then
-    local old_ifs="$IFS" id
-    IFS=','
-    for id in $skills_csv; do
-      IFS="$old_ifs"
-      ai_skill_valid "$id" && ai_manifest_add_skill "$id" "true"
-      IFS=','
-    done
-    IFS="$old_ifs"
+    local skill_record
+    while IFS= read -r skill_record; do
+      [[ -n "$skill_record" ]] || continue
+      ai_manifest_add_skill "$skill_record"
+    done < <(ai_skill_csv_records "$skills_csv")
   else
     # Default: all skills in plan (backward compatible)
     local skill_dst
@@ -661,16 +816,56 @@ ai_apply_plan() {
     done
   fi
 
-  # Write skills advisory document
+  # Write skills advisory document with the same enabled states as the manifest.
   if [[ -n "$skills_csv" ]]; then
-    ai_write_skills_doc "$target" "$root" "$skills_csv" >/dev/null || {
-      ai_rollback "$target" "$backup_dir"; return $?;
-    }
+    doc="$state_dir/SKILLS.md"
+    # Reuse the staged document whose hash was recorded in the journal.
+    tmpdoc="$AI_TEMP/state-skills-expected"
+    if [[ ! -f "$tmpdoc" ]]; then
+      tmpdoc="$AI_TEMP/skills-doc"
+      ai_write_skills_doc "$target" "$root" "$skills_csv" "$tmpdoc" >/dev/null || {
+        ai_rollback "$target" "$backup_dir"; return $?;
+      }
+    fi
+    if [[ -f "$doc" ]]; then
+      if ! cmp -s "$tmpdoc" "$doc"; then
+        backed="$(ai_create_backup "$target" ".agentic/SKILLS.md" "$backup_dir")" || {
+          ai_rollback "$target" "$backup_dir"; return $?;
+        }
+        AI_BACKUPS+=("$backed")
+        cp "$tmpdoc" "$doc" || { ai_rollback "$target" "$backup_dir"; return $?; }
+      fi
+    else
+      if [[ ! -d "$state_dir" ]]; then
+        mkdir -p "$state_dir" || { ai_rollback "$target" "$backup_dir"; return $?; }
+        AI_CREATED_DIRS+=("$state_dir")
+      fi
+      cp "$tmpdoc" "$doc" || { ai_rollback "$target" "$backup_dir"; return $?; }
+      AI_CREATED+=(".agentic/SKILLS.md")
+    fi
   fi
 
-  ai_manifest_write "$target" "$version" "$profile" "$date" "$installed_at" || {
+  ai_manifest_stage "$target" "$version" "$profile" "$date" "$installed_at" > "$AI_TEMP/manifest-stage-path" || {
     ai_rollback "$target" "$backup_dir"; return $?;
   }
+  manifest_tmp="$(cat "$AI_TEMP/manifest-stage-path")"
+  manifest_hash="$(ai_hash_file "$manifest_tmp")" || {
+    ai_rollback "$target" "$backup_dir"; return $?;
+  }
+  ai_journal_set_field "$target" commit_hash "$manifest_hash" || {
+    ai_rollback "$target" "$backup_dir"; return $?;
+  }
+  ai_journal_set_field "$target" manifest_hash "$manifest_hash" || {
+    ai_rollback "$target" "$backup_dir"; return $?;
+  }
+  ai_manifest_commit "$target" "$manifest_tmp" || {
+    ai_rollback "$target" "$backup_dir"; return $?;
+  }
+  # The manifest hash is the commit proof; a failure to mark the journal
+  # committed after the rename must never trigger a rollback of a committed install.
+  ai_journal_set_field "$target" status committed || \
+    ai_warn "could not mark transaction committed; recovery will use the manifest digest"
+  ai_journal_remove "$target" || ai_warn "could not remove transaction journal"
 
   printf 'install: %s\n' "$target"
   printf 'profile: %s\n' "$profile"
@@ -680,6 +875,569 @@ ai_apply_plan() {
     "$(ai_count_action ORPHAN_REMOVE)" "$(ai_count_action ORPHAN_STRIP)"
   printf 'hooks:   %s\n' "${#AI_HOOK_PLAN[@]}"
   printf 'integrations: %s (declaration only)\n' "${#AI_MANIFEST_INTEGRATIONS[@]}"
+  return 0
+}
+
+# ai_canonical_path expects a directory. Resolve the parent and append the
+# final component so existing files can be containment-checked too.
+ai_canonical_entry_path() {
+  local path="$1" parent base physical
+  parent="$(dirname "$path")"
+  base="$(basename "$path")"
+  physical="$(ai_canonical_path "$parent")" || return 1
+  printf '%s/%s\n' "$physical" "$base"
+}
+
+# Resolve a journal path and prove it stays inside the allowed target subtree.
+# Both lexical traversal and symlink redirection are rejected before recovery
+# performs any mutation.
+ai_journal_path_contained() {
+  local target="$1" rel="$2" allowed_root="${3:-.}"
+  local allowed_real candidate
+  ai_safe_relative "$rel" || return 1
+  ai_recorded_path_has_symlink "$target" "$rel" && return 1
+  allowed_real="$(ai_canonical_path "$target/$allowed_root")" || return 1
+  candidate="$(ai_canonical_entry_path "$target/$rel")" || return 1
+  [[ "$candidate" == "$allowed_real" || "$candidate" == "$allowed_real/"* ]] || return 1
+  return 0
+}
+
+ai_journal_backup_path_valid() {
+  local target="$1" backup_dir="$2" rel="$3"
+  [[ "$rel" == "$backup_dir/"* ]] || return 1
+  ai_journal_path_contained "$target" "$rel" "$backup_dir"
+}
+
+ai_journal_invalid() {
+  ai_error "invalid transaction journal: $*"
+  return "$AI_EXIT_VALIDATION"
+}
+
+# Fail-closed validation of the entire journal before a single recovery write.
+# A malicious or malformed journal must not be able to delete or overwrite any
+# file outside the target, or any file at all through an unverified path.
+ai_journal_validate() {
+  local target="$1" journal schema status commit_hash manifest_hash backup_dir
+  local backup_dir_existed manifest_existed state_dir_existed hooks_enabled
+  local kind action dst expected backup_rel backup_digest created extra name hash field value
+
+  journal="$(ai_transaction_path "$target")"
+  [[ -f "$journal" && ! -L "$journal" ]] || {
+    ai_journal_invalid "journal is missing or is a symlink: $journal"
+    return $?
+  }
+  [[ ! -L "$target/.agentic" ]] || {
+    ai_journal_invalid "state directory is a symlink: $target/.agentic"
+    return $?
+  }
+
+  schema="$(ai_journal_read_field "$target" schema)"
+  [[ "$schema" == "$AI_JOURNAL_SCHEMA" ]] || {
+    ai_journal_invalid "unsupported schema '$schema'"
+    return $?
+  }
+  [[ -n "$(ai_journal_read_field "$target" id)" ]] || {
+    ai_journal_invalid "transaction id is missing"
+    return $?
+  }
+  status="$(ai_journal_read_field "$target" status)"
+  case "$status" in
+    prepared|applying|committed) ;;
+    *)
+      ai_journal_invalid "unknown status '$status'"
+      return $?
+      ;;
+  esac
+  commit_hash="$(ai_journal_read_field "$target" commit_hash)"
+  [[ -z "$commit_hash" || "$commit_hash" =~ ^[0-9a-f]{64}$ ]] || {
+    ai_journal_invalid "commit_hash is not a SHA-256 digest"
+    return $?
+  }
+  manifest_hash="$(ai_journal_read_field "$target" manifest_hash)"
+  [[ -z "$manifest_hash" || "$manifest_hash" =~ ^[0-9a-f]{64}$ ]] || {
+    ai_journal_invalid "manifest_hash is not a SHA-256 digest"
+    return $?
+  }
+
+  backup_dir="$(ai_journal_read_field "$target" backup_dir)"
+  if [[ ! "$backup_dir" =~ ^\.agentic/backups/[^/]+$ ]]; then
+    ai_journal_invalid "unsafe backup_dir '$backup_dir'"
+    return $?
+  fi
+  if ! ai_journal_path_contained "$target" "$backup_dir" "."; then
+    ai_journal_invalid "backup_dir escapes the target: $backup_dir"
+    return $?
+  fi
+
+  for field in backup_dir_existed manifest_existed state_dir_existed hooks_enabled; do
+    value="$(ai_journal_read_field "$target" "$field")"
+    [[ "$value" == "0" || "$value" == "1" ]] || {
+      ai_journal_invalid "$field must be 0 or 1"
+      return $?
+    }
+  done
+
+  while IFS='|' read -r kind action dst expected backup_rel backup_digest extra; do
+    [[ "$kind" == "PLAN" ]] || continue
+    [[ -z "$extra" ]] || {
+      ai_journal_invalid "PLAN record has extra fields"
+      return $?
+    }
+    [[ -z "$backup_digest" || "$backup_digest" == "-" || "$backup_digest" =~ ^[0-9a-f]{64}$ ]] || {
+      ai_journal_invalid "invalid backup digest for $dst"
+      return $?
+    }
+    if [[ "$backup_rel" == "-" && -n "$backup_digest" && "$backup_digest" != "-" ]]; then
+      ai_journal_invalid "backup digest without backup for $dst"
+      return $?
+    fi
+    case "$action" in
+      CREATE|REPLACE|NOOP|ORPHAN_REMOVE|ORPHAN_STRIP) ;;
+      *)
+        ai_journal_invalid "unknown PLAN action '$action'"
+        return $?
+        ;;
+    esac
+    if [[ "$dst" == "." || "$dst" == ./* || "$dst" == .agentic/* ]]; then
+      ai_journal_invalid "unsafe journal path '$dst'"
+      return $?
+    fi
+    if ! ai_safe_relative "$dst"; then
+      ai_journal_invalid "unsafe journal path '$dst'"
+      return $?
+    fi
+    if ai_recorded_path_has_symlink "$target" "$dst"; then
+      ai_journal_invalid "symlinked journal path '$dst'"
+      return $?
+    fi
+    [[ "$expected" =~ ^[0-9a-f]{64}$ || "$expected" == "-" || -z "$expected" ]] || {
+      ai_journal_invalid "invalid expected hash for $dst"
+      return $?
+    }
+    case "$action" in
+      CREATE)
+        if [[ ! "$expected" =~ ^[0-9a-f]{64}$ || "$backup_rel" != "-" ]]; then
+          ai_journal_invalid "CREATE needs a hash and no backup: $dst"
+          return $?
+        fi
+        ;;
+      REPLACE)
+        if [[ ! "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+          ai_journal_invalid "REPLACE needs a post-write hash: $dst"
+          return $?
+        fi
+        if ! ai_journal_backup_path_valid "$target" "$backup_dir" "$backup_rel"; then
+          ai_journal_invalid "unsafe journal backup path '$backup_rel'"
+          return $?
+        fi
+        ;;
+      ORPHAN_REMOVE|ORPHAN_STRIP)
+        if [[ "$expected" != "-" && ! "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+          ai_journal_invalid "invalid orphan hash for $dst"
+          return $?
+        fi
+        if ! ai_journal_backup_path_valid "$target" "$backup_dir" "$backup_rel"; then
+          ai_journal_invalid "unsafe journal backup path '$backup_rel'"
+          return $?
+        fi
+        ;;
+      NOOP)
+        if [[ "$expected" != "-" || "$backup_rel" != "-" ]]; then
+          ai_journal_invalid "NOOP must not carry a hash or backup: $dst"
+          return $?
+        fi
+        ;;
+    esac
+  done < "$journal"
+
+  while IFS='|' read -r kind dst backup_rel created expected backup_digest extra; do
+    [[ "$kind" == "STATE" ]] || continue
+    [[ -z "$extra" ]] || {
+      ai_journal_invalid "STATE record has extra fields"
+      return $?
+    }
+    [[ -z "$backup_digest" || "$backup_digest" == "-" || "$backup_digest" =~ ^[0-9a-f]{64}$ ]] || {
+      ai_journal_invalid "invalid state backup digest for $dst"
+      return $?
+    }
+    if [[ "$backup_rel" == "-" && -n "$backup_digest" && "$backup_digest" != "-" ]]; then
+      ai_journal_invalid "state backup digest without backup for $dst"
+      return $?
+    fi
+    case "$dst" in
+      INTEGRATIONS|SKILLS) ;;
+      *)
+        ai_journal_invalid "unknown journal state file '$dst'"
+        return $?
+        ;;
+    esac
+    [[ "$created" == "0" || "$created" == "1" ]] || {
+      ai_journal_invalid "STATE created flag must be 0 or 1"
+      return $?
+    }
+    [[ -z "$expected" || "$expected" == "-" || "$expected" =~ ^[0-9a-f]{64}$ ]] || {
+      ai_journal_invalid "invalid state hash for $dst"
+      return $?
+    }
+    if [[ "$backup_rel" != "-" ]] && \
+       ! ai_journal_backup_path_valid "$target" "$backup_dir" "$backup_rel"; then
+      ai_journal_invalid "unsafe state backup path '$backup_rel'"
+      return $?
+    fi
+  done < "$journal"
+
+  while IFS='|' read -r kind name hash extra; do
+    [[ "$kind" == "HOOKSOURCE" ]] || continue
+    [[ -z "$extra" ]] || {
+      ai_journal_invalid "HOOKSOURCE record has extra fields"
+      return $?
+    }
+    [[ -n "$name" && "$name" =~ ^[A-Za-z0-9._-]+$ && "$name" != "." && "$name" != ".." ]] || {
+      ai_journal_invalid "unsafe journal hook name '$name'"
+      return $?
+    }
+    [[ "$hash" =~ ^[0-9a-f]{64}$ ]] || {
+      ai_journal_invalid "invalid hook hash for $name"
+      return $?
+    }
+  done < "$journal"
+
+  return 0
+}
+
+# Restore a verified backup without consuming it. The backup is deliberately
+# left in place on every failure so a later recovery attempt can retry and so
+# the original bytes remain available for manual inspection.
+ai_recovery_restore_backup() {
+  local target="$1" dst="$2" backup="$3" backup_hash="$4"
+  local dest="$target/$dst" dest_dir tmp="" current
+
+  [[ -f "$backup" && -n "$backup_hash" ]] || return 1
+  [[ -L "$dest" ]] && return 1
+  dest_dir="$(dirname "$dest")"
+  mkdir -p "$dest_dir" || return 1
+  # mktemp creates a fresh file in the destination directory. It never removes
+  # an existing path, and same-directory placement keeps the rename atomic.
+  tmp="$(mktemp "$dest_dir/.agentic-recovery.XXXXXX" 2>/dev/null)" || return 1
+  if ! cp -p "$backup" "$tmp"; then
+    rm -f "$tmp" 2>/dev/null || true
+    return 1
+  fi
+  current="$(ai_hash_file "$tmp" 2>/dev/null || true)"
+  if [[ "$current" != "$backup_hash" ]]; then
+    rm -f "$tmp" 2>/dev/null || true
+    return 1
+  fi
+  if ! mv "$tmp" "$dest"; then
+    rm -f "$tmp" 2>/dev/null || true
+    return 1
+  fi
+  # The move consumed our temporary file. Clear the path so cleanup can never
+  # delete a replacement file created at the same name after the rename.
+  tmp=""
+  current="$(ai_hash_file "$dest" 2>/dev/null || true)"
+  [[ "$current" == "$backup_hash" ]] || return 1
+  return 0
+}
+
+# A missing backup is harmless only when the record was never reached and the
+# original bytes are still at the destination. The recorded original digest
+# proves that for new journals; legacy journals fall back to action-specific
+# hashes from the pre-mutation plan.
+ai_recovery_missing_backup_unprocessed() {
+  local target="$1" dst="$2" action="$3" expected="$4" recorded="$5"
+  local current=""
+  [[ -f "$target/$dst" ]] || return 1
+  current="$(ai_hash_file "$target/$dst" 2>/dev/null || true)"
+  [[ -n "$current" ]] || return 1
+  if [[ "$recorded" =~ ^[0-9a-f]{64}$ ]]; then
+    [[ "$current" == "$recorded" ]]
+    return
+  fi
+  # Legacy journals did not record the original digest. Only ORPHAN_REMOVE
+  # has an unambiguous original hash in its expected field; anything else
+  # needs manual resolution when its backup is missing.
+  case "$action" in
+    ORPHAN_REMOVE) [[ "$current" == "$expected" ]] ;;
+    *) return 1 ;;
+  esac
+}
+
+ai_recovery_backups_pending() {
+  local dir="$1"
+  [[ -d "$dir" ]] || return 1
+  find "$dir" \( -type f -o -type l \) -print -quit 2>/dev/null | grep -q .
+}
+
+# Reverse an interrupted apply using only the persistent journal. This never
+# trusts signal delivery and never deletes a user-modified file that does not
+# match the hash recorded in the pre-mutation plan.
+ai_transaction_recover() {
+  local target="$1" journal status commit_hash manifest_hash manifest current_hash
+  local kind action dst expected backup_rel backup rel created backup_hash recorded_backup_hash effective
+  local hooks_enabled name hash manifest_existed backup_dir backup_dir_existed
+  local state_dir_existed state_name state_rel state_expected dirs="" rc=0 incomplete=0 preserved=0
+
+  journal="$(ai_transaction_path "$target")"
+  if [[ ! -f "$journal" ]]; then
+    local pending_rc=0
+    ai_transaction_pending "$target" || pending_rc=$?
+    if [[ "$pending_rc" == "$AI_EXIT_VALIDATION" ]]; then
+      return "$pending_rc"
+    fi
+    if [[ "$pending_rc" == "0" ]]; then
+      # Only a temporary journal exists, so the complete reverse plan was never
+      # published and no apply write could have started.
+      find "$target/.agentic" -maxdepth 1 -type f -name '.TRANSACTION.tmp.*' \
+        -delete 2>/dev/null || true
+      rmdir "$target/.agentic" 2>/dev/null || true
+      ai_log "recovery: cleared interrupted journal write; no apply had started"
+      return 0
+    fi
+    ai_log "no pending transaction at $target"
+    return 0
+  fi
+
+  # Validate every path before any mutation. A malformed journal is never
+  # partially applied, even if a later record would be harmless.
+  ai_journal_validate "$target" || return $?
+
+  status="$(ai_journal_read_field "$target" status)"
+  commit_hash="$(ai_journal_read_field "$target" commit_hash)"
+  manifest_hash="$(ai_journal_read_field "$target" manifest_hash)"
+  manifest="$target/.agentic/manifest.json"
+  if [[ -n "$commit_hash" && -f "$manifest" ]]; then
+    current_hash="$(ai_hash_file "$manifest" 2>/dev/null || true)"
+    if [[ "$current_hash" == "$commit_hash" ]]; then
+      ai_journal_remove "$target"
+      ai_log "recovery: transaction was atomically committed; journal cleared"
+      return 0
+    fi
+  fi
+  if [[ "$status" == "committed" ]]; then
+    ai_error "journal is marked committed but the manifest digest does not match; refusing automatic rollback"
+    return "$AI_EXIT_VALIDATION"
+  fi
+
+  ai_warn "recovering interrupted transaction at $target"
+
+  while IFS='|' read -r kind action dst expected backup_rel recorded_backup_hash _; do
+    [[ "$kind" == "PLAN" ]] || continue
+    dirs="${dirs}${dirs:+\n}$(dirname "$dst")"
+    case "$action" in
+      CREATE)
+        if [[ -f "$target/$dst" ]]; then
+          current_hash="$(ai_hash_file "$target/$dst" 2>/dev/null || true)"
+          if [[ -n "$expected" && "$current_hash" == "$expected" ]]; then
+            rm -f "$target/$dst" || { rc=1; incomplete=1; }
+          else
+            ai_warn "preserving unmatched file after interrupted create: $dst"
+            preserved=1
+          fi
+        fi
+        ;;
+      REPLACE|ORPHAN_REMOVE|ORPHAN_STRIP)
+        backup="$target/$backup_rel"
+        if [[ "$backup_rel" == "-" || ! -f "$backup" ]]; then
+          if ai_recovery_missing_backup_unprocessed "$target" "$dst" "$action" \
+             "$expected" "$recorded_backup_hash"; then
+            ai_warn "skipping unprocessed record with no backup: $dst"
+            continue
+          fi
+          ai_error "missing required backup for $dst; preserving journal and remaining backups"
+          rc=1; incomplete=1
+          continue
+        fi
+        backup_hash="$(ai_hash_file "$backup" 2>/dev/null || true)"
+        if [[ -z "$backup_hash" ]]; then
+          ai_error "cannot hash backup for $dst; preserving backup and journal"
+          rc=1; incomplete=1
+          continue
+        fi
+        if [[ -n "$recorded_backup_hash" && "$recorded_backup_hash" != "-" && \
+              "$backup_hash" != "$recorded_backup_hash" ]]; then
+          ai_error "backup digest mismatch for $dst; preserving backup and journal"
+          rc=1; incomplete=1
+          continue
+        fi
+        effective="$expected"
+        # Legacy journals used '-' here. Falling back to the backup hash still
+        # protects edits made after the interruption.
+        [[ "$effective" =~ ^[0-9a-f]{64}$ ]] || effective="$backup_hash"
+        [[ -n "$effective" && -n "$backup_hash" ]] || {
+          ai_error "cannot verify backup for $dst; preserving backup and journal"
+          rc=1; incomplete=1
+          continue
+        }
+        if [[ -f "$target/$dst" ]]; then
+          current_hash="$(ai_hash_file "$target/$dst" 2>/dev/null || true)"
+          if [[ "$current_hash" != "$effective" && "$current_hash" != "$backup_hash" ]]; then
+            case "$action" in
+              REPLACE)       ai_warn "preserving user-modified file after interrupted replace: $dst" ;;
+              ORPHAN_REMOVE) ai_warn "preserving user-modified file after interrupted orphan removal: $dst" ;;
+              ORPHAN_STRIP)  ai_warn "preserving user-modified file after interrupted orphan strip: $dst" ;;
+            esac
+            # The backup is the only copy of the pre-transaction bytes. Keep it.
+            preserved=1
+            continue
+          fi
+        fi
+        if ai_recovery_restore_backup "$target" "$dst" "$backup" "$backup_hash"; then
+          rm -f "$backup" || {
+            ai_warn "could not remove verified backup copy for $dst"
+            rc=1; incomplete=1
+          }
+        else
+          ai_error "could not restore and verify $dst; preserving backup and journal"
+          rc=1; incomplete=1
+        fi
+        ;;
+    esac
+  done < "$journal"
+
+  while IFS='|' read -r kind state_name backup_rel created state_expected recorded_backup_hash _; do
+    [[ "$kind" == "STATE" ]] || continue
+    state_rel=".agentic/$state_name.md"
+    if ai_recorded_path_has_symlink "$target" "$state_rel"; then
+      ai_warn "skipping symlinked journal state path: $state_rel"
+      rc=1; incomplete=1
+      continue
+    fi
+    backup="$target/$backup_rel"
+    backup_hash=""
+    if [[ "$backup_rel" != "-" ]]; then
+      if [[ ! -f "$backup" ]]; then
+        if ai_recovery_missing_backup_unprocessed "$target" "$state_rel" STATE \
+           "$state_expected" "$recorded_backup_hash"; then
+          ai_warn "skipping unprocessed state record with no backup: $state_rel"
+          continue
+        fi
+        ai_error "missing required backup for $state_rel; preserving journal and remaining backups"
+        rc=1; incomplete=1
+        continue
+      fi
+      backup_hash="$(ai_hash_file "$backup" 2>/dev/null || true)"
+      if [[ -z "$backup_hash" ]]; then
+        ai_error "cannot hash backup for $state_rel; preserving backup and journal"
+        rc=1; incomplete=1
+        continue
+      fi
+      if [[ -n "$recorded_backup_hash" && "$recorded_backup_hash" != "-" && \
+            "$backup_hash" != "$recorded_backup_hash" ]]; then
+        ai_error "state backup digest mismatch for $state_rel; preserving backup and journal"
+        rc=1; incomplete=1
+        continue
+      fi
+    fi
+    effective="$state_expected"
+    [[ "$effective" =~ ^[0-9a-f]{64}$ ]] || effective="$backup_hash"
+
+    if [[ -f "$target/$state_rel" ]]; then
+      current_hash="$(ai_hash_file "$target/$state_rel" 2>/dev/null || true)"
+      if [[ -n "$effective" && "$current_hash" != "$effective" && \
+            "$current_hash" != "$backup_hash" ]]; then
+        ai_warn "preserving user-modified state file after interrupted apply: $state_rel"
+        preserved=1
+        continue
+      fi
+      if [[ -z "$effective" ]]; then
+        ai_warn "preserving state file with no recorded hash: $state_rel"
+        preserved=1
+        continue
+      fi
+    fi
+
+    if [[ "$backup_rel" != "-" && -n "$backup_hash" ]]; then
+      if ai_recovery_restore_backup "$target" "$state_rel" "$backup" "$backup_hash"; then
+        rm -f "$backup" || {
+          ai_warn "could not remove verified backup copy for $state_rel"
+          rc=1; incomplete=1
+        }
+      else
+        ai_error "could not restore and verify $state_rel; preserving backup and journal"
+        rc=1; incomplete=1
+      fi
+    elif [[ "$created" == "1" && -f "$target/$state_rel" ]]; then
+      if [[ -n "$effective" && "$current_hash" == "$effective" ]]; then
+        rm -f "$target/$state_rel" || { rc=1; incomplete=1; }
+      else
+        ai_warn "preserving user-modified state file after interrupted create: $state_rel"
+        preserved=1
+      fi
+    fi
+  done < "$journal"
+
+  hooks_enabled="$(ai_journal_read_field "$target" hooks_enabled)"
+  if [[ "$hooks_enabled" == "1" ]]; then
+    while IFS='|' read -r kind name hash _; do
+      [[ "$kind" == "HOOKSOURCE" ]] || continue
+      ai_hook_remove "$target" "$name" "$hash" 1 || { rc=1; incomplete=1; }
+    done < "$journal"
+  fi
+
+  # Never remove a manifest whose provenance cannot be proven. A generated
+  # manifest is deleted only when the transaction recorded and still verifies
+  # its digest. Anything else needs manual resolution.
+  manifest_existed="$(ai_journal_read_field "$target" manifest_existed)"
+  if [[ "$manifest_existed" == "0" && -f "$manifest" && ! -L "$manifest" ]]; then
+    if [[ -z "$manifest_hash" ]]; then
+      ai_warn "preserving manifest with no recorded provenance; manual resolution required: $manifest"
+      rc=1; incomplete=1
+    else
+      current_hash="$(ai_hash_file "$manifest" 2>/dev/null || true)"
+      if [[ "$current_hash" == "$manifest_hash" ]]; then
+        rm -f "$manifest" || { rc=1; incomplete=1; }
+      else
+        ai_warn "preserving user-modified or unexpected manifest; manual resolution required: $manifest"
+        rc=1; incomplete=1
+      fi
+    fi
+  elif [[ "$manifest_existed" == "0" && -L "$manifest" ]]; then
+    ai_warn "preserving symlinked manifest; manual resolution required: $manifest"
+    rc=1; incomplete=1
+  fi
+
+  backup_dir="$(ai_journal_read_field "$target" backup_dir)"
+  backup_dir_existed="$(ai_journal_read_field "$target" backup_dir_existed)"
+  if [[ "$backup_dir_existed" == "0" && "$backup_dir" == .agentic/backups/* ]]; then
+    if ((incomplete)) || ai_recovery_backups_pending "$target/$backup_dir"; then
+      ai_warn "preserving backup directory $backup_dir; unresolved recovery records remain"
+      if ((incomplete == 0)) && ai_recovery_backups_pending "$target/$backup_dir"; then
+        preserved=1
+      fi
+    else
+      rm -rf "$target/$backup_dir" || { rc=1; incomplete=1; }
+      dirs="${dirs}${dirs:+\n}.agentic/backups"
+    fi
+  fi
+
+  state_dir_existed="$(ai_journal_read_field "$target" state_dir_existed)"
+  if ((incomplete == 0)); then
+    ai_journal_remove "$target" || { rc=1; incomplete=1; }
+  fi
+
+  if [[ "$state_dir_existed" == "0" ]]; then
+    dirs="${dirs}${dirs:+\n}.agentic"
+  fi
+  if ((incomplete == 0)); then
+    while IFS= read -r rel; do
+      [[ -n "$rel" && "$rel" != "." ]] || continue
+      [[ -d "$target/$rel" ]] || continue
+      rmdir "$target/$rel" 2>/dev/null || true
+    done < <(printf '%b\n' "$dirs" | sed '/^$/d' | LC_ALL=C sort -u | \
+      awk '{print length($0), $0}' | LC_ALL=C sort -rn | cut -d' ' -f2-)
+  fi
+
+  if ((rc != 0 || incomplete != 0)); then
+    ((rc != 0)) || rc=1
+    ai_error "recovery incomplete; backup and journal preserved for manual resolution at $target"
+    return "$rc"
+  fi
+  if ((preserved)); then
+    ai_log "recovery: rollback complete; preserved user files and their backups remain at $target"
+  else
+    ai_log "recovery: rollback complete; no partial transaction remains"
+  fi
   return 0
 }
 

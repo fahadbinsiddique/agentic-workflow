@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT" || exit 1
 # shellcheck source=../test-lib.sh
 source tests/test-lib.sh
-for lib in common validator profiles backup manifest render merge hooks integrations installer; do
+for lib in common validator profiles backup manifest render merge hooks integrations journal installer; do
   # shellcheck source=/dev/null
   source "lib/$lib.sh"
 done

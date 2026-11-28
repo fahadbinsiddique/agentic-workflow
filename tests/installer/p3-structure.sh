@@ -9,12 +9,13 @@ source tests/test-lib.sh
 
 required=(
   config/manifest.json config/integrations.json
-  lib/manifest.sh lib/render.sh lib/merge.sh lib/hooks.sh lib/integrations.sh
+  lib/manifest.sh lib/render.sh lib/merge.sh lib/hooks.sh lib/integrations.sh lib/journal.sh
   tests/merger/p3-merge.sh
   tests/installer/p3-structure.sh
   tests/installer/p3-install.sh
   tests/installer/p3-hooks.sh
   tests/installer/p3-rollback.sh
+  tests/installer/p3-interrupted-install.sh
   framework/docs/CLI_REFERENCE.md
 )
 missing=0

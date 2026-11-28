@@ -17,6 +17,7 @@ Invoke the CLI from the framework checkout with `bash bin/agentic-init [TARGET] 
 | `TARGET` (default action) | Install the selected profile. |
 | `--update` | Refresh an installation, preserving recorded profile, integration, and skill declarations unless changed explicitly. |
 | `--remove` | Plan, back up, and remove the recorded installation. |
+| `--recover [TARGET]` | Reverse an interrupted install recorded in `.agentic/TRANSACTION`, or clear a journal whose manifest digest proves the commit completed. |
 
 Exactly one action is allowed. Combining actions, or adding an install modifier to an inspection action, is a usage error (`2`).
 
@@ -50,7 +51,7 @@ Integration and skill declarations are sticky across updates. Use `--clear-integ
 
 ## Detection
 
-`--detect` reads `config/detection.json` and reports weighted evidence, confidence, workspaces, and generated-directory pruning. It never chooses a profile, installs a runtime, or writes to the target. Missing facts remain `TBD`.
+`--detect` reads `config/detection.json` and reports weighted evidence, confidence, workspaces, and generated-directory pruning. Explicit rules cover `node`, `python`, `php`, `go`, `rust`, `ruby`, `dotnet`, `jvm`, `infra`, `scripts`, `nextjs`, `react`, `django`, `drf`, `fastapi`, `express`, `postgres`, and `redis`. It never chooses a profile, installs a runtime, or writes to the target. Missing facts remain `TBD`.
 
 ## Hooks and integrations
 
@@ -58,8 +59,12 @@ On a Git work tree, `pre-commit` and `pre-push` are installed. Existing hooks ar
 
 `graphify`, `superpowers`, `taste-skill`, and `ui-ux-pro-max` are listed by `--list-integrations` and can be declared with `--with`. `agentic-init` never downloads, installs, executes, or wires them into hooks or canonical instruction files. The advisory note is written only to `.agentic/INTEGRATIONS.md`.
 
+## Interrupted installs
+
+Before the first target mutation, an install records a persistent reverse plan in `.agentic/TRANSACTION`. SIGKILL cannot be trapped, but it cannot remove that journal. `--status` reports `interrupted transaction detected`, and install/update/remove refuse to proceed until recovery. `--recover` validates the entire journal before any write: recorded paths must stay inside the target, backup paths must stay under the journal's backup directory, hook names must be plain basenames, and digests must be well-formed. A malformed or malicious journal is refused with exit `6` and left for inspection. Recovery restores backed-up files, removes files created by the interrupted apply, and preserves files whose hashes no longer match the recorded plan. State files and `ORPHAN_STRIP` records carry post-write hashes, so user edits made after an interruption are preserved with a warning instead of being overwritten. The installed manifest is committed with one atomic rename; if its digest matches the journal's `commit_hash`, recovery treats the install as committed and keeps it. Recovery uses no signal traps.
+
 ## Skills
 
-Nine skills are installed by `core`, `full`, and `enterprise` profiles: `backend-api`, `code-review`, `database-migration`, `debugging`, `feature-development`, `frontend-development`, `project-audit`, `release-check`, `security-audit`. Use `--list-skills` to see activation conditions. Filter with `--skills backend-api,debugging` to install a subset. Use `--activate-skills` for an interactive funnel that writes `.agentic/SKILLS.md` with contextual external integration suggestions. Skills are advisory; they do not modify `AGENTS.md`, hooks, or quality gates.
+Nine skills are installed by `core`, `full`, and `enterprise` profiles: `backend-api`, `code-review`, `database-migration`, `debugging`, `feature-development`, `frontend-development`, `project-audit`, `release-check`, `security-audit`. Use `--list-skills` to see activation conditions. Filter with `--skills backend-api,debugging` to install a subset. Use `--activate-skills` for an interactive funnel that writes `.agentic/SKILLS.md` with contextual external integration suggestions and records each skill's `enabled` state in the installed manifest immediately. A later `--update` preserves those states. Skills are advisory; they do not modify `AGENTS.md`, hooks, or quality gates.
 
 For deeper behavior details, see `framework/docs/CLI_REFERENCE.md` in the checkout; it is installed into targets by the `core`, `full`, and `enterprise` profiles.

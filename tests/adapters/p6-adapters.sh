@@ -27,6 +27,8 @@ source lib/hooks.sh
 source lib/integrations.sh
 # shellcheck source=../../lib/detector.sh
 source lib/detector.sh
+# shellcheck source=../../lib/journal.sh
+source lib/journal.sh
 # shellcheck source=../../lib/installer.sh
 source lib/installer.sh
 
@@ -97,10 +99,15 @@ for role in "${ROLES[@]}"; do
 done
 ((kilo_fail == 0)) && t_pass "Kilo Code adapters use verified frontmatter"
 
-if grep -qF 'AGENTS.md' adapters/claude-code/CLAUDE.md; then
-  t_pass "CLAUDE.md remains a thin pointer to AGENTS.md"
+if grep -qF '@AGENTS.md' adapters/claude-code/CLAUDE.md; then
+  t_pass "CLAUDE.md uses a native @AGENTS.md import"
 else
-  t_fail "CLAUDE.md does not point to AGENTS.md"
+  t_fail "CLAUDE.md does not use a native @AGENTS.md import"
+fi
+if grep -qF 'Read [`AGENTS.md`](AGENTS.md) first' adapters/claude-code/CLAUDE.md; then
+  t_fail "CLAUDE.md still relies on prose-only AGENTS.md instructions"
+else
+  t_pass "CLAUDE.md does not rely on prose-only AGENTS.md instructions"
 fi
 if grep -qF 'Canonical project instructions' framework/core/AGENTS.md; then
   t_pass "canonical AGENTS.md still owns the engineering contract"

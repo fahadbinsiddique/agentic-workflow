@@ -139,7 +139,7 @@ t_true "directory record survives" test -d "$DIR_RECORD/docs/TASKS.md"
 ROLLBACK="$TMP_BASE/rollback"
 mkdir -p "$ROLLBACK"
 t_status 0 "rollback fixture install" "$CLI" "$ROLLBACK" --no-hooks --with graphify
-for lib in common validator profiles backup manifest render merge hooks integrations detector installer; do
+for lib in common validator profiles backup manifest render merge hooks integrations detector journal installer; do
   # shellcheck source=/dev/null
   source "lib/$lib.sh"
 done

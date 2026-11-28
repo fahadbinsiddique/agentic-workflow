@@ -1,7 +1,10 @@
 # CLAUDE.md — Claude Code Adapter
 
-> **Read [`AGENTS.md`](AGENTS.md) first. It is the canonical engineering contract.**
-> This file only adds Claude Code-specific wiring. It must not duplicate or contradict `AGENTS.md`.
+@AGENTS.md
+
+> The import above loads the canonical engineering contract into Claude Code's
+> context. This file only adds Claude Code-specific wiring. It must not duplicate
+> or contradict `AGENTS.md`.
 
 ## Required Reading Order
 

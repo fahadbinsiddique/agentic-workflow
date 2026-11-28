@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT" || exit 1
 # shellcheck source=../test-lib.sh
 source tests/test-lib.sh
-for lib in common validator profiles backup manifest render merge hooks integrations detector installer; do
+for lib in common validator profiles backup manifest render merge hooks integrations detector journal installer; do
   # shellcheck source=/dev/null
   source "lib/$lib.sh"
 done
@@ -201,6 +201,23 @@ if [[ "$missing_output" == *".agentic/manifest.json"* ]]; then
   t_pass "missing manifest failure names the manifest path"
 else
   t_fail "missing manifest failure names the manifest path"
+fi
+
+# --- Installed validator rejects non-spec skill frontmatter values. ---
+BAD_SKILL_TARGET="$TMP_BASE/bad-skill-name"
+mkdir -p "$BAD_SKILL_TARGET"
+t_status 0 "fixture install for invalid skill name" "$CLI" "$BAD_SKILL_TARGET" --no-hooks >/dev/null
+t_replace_text "$BAD_SKILL_TARGET/.agents/skills/backend-api/SKILL.md" \
+  "name: backend-api" "name: Backend API"
+mkdir -p "$BAD_SKILL_TARGET/scripts"
+cp framework/scripts/validate-docs.sh "$BAD_SKILL_TARGET/scripts/validate-docs.sh"
+bad_skill_output="$(bash "$BAD_SKILL_TARGET/scripts/validate-docs.sh" 2>&1)"
+bad_skill_rc=$?
+t_eq "1" "$bad_skill_rc" "installed validator fails on a Title Case skill name"
+if [[ "$bad_skill_output" == *"skill name must be lowercase kebab-case"* ]]; then
+  t_pass "installed validator names the kebab-case rule"
+else
+  t_fail "installed validator names the kebab-case rule (output: $bad_skill_output)"
 fi
 
 # --- Copied hook installer chains instead of replacing ---------------------

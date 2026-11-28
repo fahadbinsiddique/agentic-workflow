@@ -132,6 +132,30 @@ test_activate_skills_non_interactive() {
   rm -rf "$target"
 }
 
+test_activate_skills_persists_disable() {
+  echo "Testing --activate-skills disable persistence..."
+  local target transcript manifest skills_doc
+  target="$(tmp_target)"
+  assert_exit 0 "$BIN \"$target\" --skills backend-api,code-review --core --no-hooks" "install two skills for funnel"
+  if ! command -v script >/dev/null 2>&1; then
+    fail_test "script(1) unavailable; interactive funnel not verified"
+    rm -rf "$target"
+    return
+  fi
+  transcript="$target/funnel.log"
+  printf 'd\ns\n' | script -qec "$BIN --activate-skills \"$target\"" /dev/null > "$transcript" 2>&1
+  manifest="$target/.agentic/manifest.json"
+  skills_doc="$target/.agentic/SKILLS.md"
+  assert_contains "$(cat "$transcript")" "→ disabled" "funnel reports disabled choice"
+  assert_contains "$(cat "$manifest")" '"id":"backend-api","enabled":false' "manifest persists disabled state"
+  assert_contains "$(cat "$manifest")" '"id":"code-review","enabled":true' "skipped skill stays enabled"
+  assert_contains "$(cat "$skills_doc")" '- Enabled: false' "advisory doc records disabled state"
+  assert_exit 0 "$BIN \"$target\" --update --no-hooks" "update after funnel succeeds"
+  assert_contains "$(cat "$manifest")" '"id":"backend-api","enabled":false' "disabled state survives update"
+  assert_contains "$(cat "$skills_doc")" '- Enabled: false' "advisory doc survives update"
+  rm -rf "$target"
+}
+
 test_invalid_skill() {
   echo "Testing invalid skill ID..."
   local target
@@ -182,6 +206,8 @@ main() {
   test_skills_dry_run
   echo
   test_activate_skills_non_interactive
+  echo
+  test_activate_skills_persists_disable
   echo
   test_invalid_skill
   echo

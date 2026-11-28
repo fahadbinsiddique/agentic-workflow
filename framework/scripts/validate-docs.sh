@@ -105,8 +105,8 @@ if has_file "AGENTS.md"; then
       ref_fail=$((ref_fail + 1))
     fi
   done
-  if has_file "CLAUDE.md" && ! grep -qF "AGENTS.md" CLAUDE.md; then
-    fail "CLAUDE.md does not point to AGENTS.md"
+  if has_file "CLAUDE.md" && ! grep -qF "@AGENTS.md" CLAUDE.md; then
+    fail "CLAUDE.md does not import AGENTS.md with @AGENTS.md"
     ref_fail=$((ref_fail + 1))
   fi
   if ((ref_fail == 0)); then
@@ -133,8 +133,18 @@ if [[ -n "$skill_paths" ]]; then
       fail "skill frontmatter missing opening delimiter: $skill_file"
       skill_fail=$((skill_fail + 1))
     fi
-    if ! head -n 12 "$ROOT/$skill_file" 2>/dev/null | grep -q '^name: '; then
+    skill_name="$(head -n 12 "$ROOT/$skill_file" 2>/dev/null | sed -n 's/^name:[[:space:]]*//p' | head -n 1)"
+    if [[ -z "$skill_name" ]]; then
       fail "skill frontmatter missing name: $skill_file"
+      skill_fail=$((skill_fail + 1))
+    elif [[ ! "$skill_name" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
+      fail "skill name must be lowercase kebab-case: $skill_file ($skill_name)"
+      skill_fail=$((skill_fail + 1))
+    elif [[ ${#skill_name} -gt 64 ]]; then
+      fail "skill name exceeds 64 characters: $skill_file"
+      skill_fail=$((skill_fail + 1))
+    elif [[ "$skill_name" != "$skill_id" ]]; then
+      fail "skill name must match its directory: $skill_file ($skill_name != $skill_id)"
       skill_fail=$((skill_fail + 1))
     fi
     if ! head -n 12 "$ROOT/$skill_file" 2>/dev/null | grep -q '^description: '; then

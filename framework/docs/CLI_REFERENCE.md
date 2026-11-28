@@ -12,7 +12,7 @@ agentic-init [TARGET] [OPTIONS]
 
 `TARGET` defaults to `.`. It must already exist as a readable, writable directory. Flags may appear before or after the target.
 
-Exactly one action flag is allowed. Combining `--check`, `--status`, `--detect`, `--list-integrations`, `--update`, and `--remove` (or adding an install modifier to an inspection action) is a usage error, regardless of flag order. `--help` and `--version` short-circuit during parsing and ignore flags that follow them; flags before them are still parsed normally.
+Exactly one action flag is allowed. Combining `--check`, `--status`, `--detect`, `--list-integrations`, `--update`, `--remove`, and `--recover` (or adding an install modifier to an inspection action) is a usage error, regardless of flag order. `--help` and `--version` short-circuit during parsing and ignore flags that follow them; flags before them are still parsed normally.
 
 ## Commands
 
@@ -28,6 +28,7 @@ Exactly one action flag is allowed. Combining `--check`, `--status`, `--detect`,
 | `--dry-run` | Build and print the full plan without writing. Exit `0`, `5`, or `6`. |
 | `--update` | Refresh an installation. Requires a valid manifest. Uses the recorded profile unless one is given explicitly. Reconciles records that the selected profile no longer owns. |
 | `--remove` | Plan, back up, and remove every recorded file; strip managed blocks, restore chained hooks, and back up the installed manifest and integration note. Dry-run reports the same plan. |
+| `--recover` | Reverse an interrupted apply from `.agentic/TRANSACTION`, or clear a committed journal when the manifest digest matches. Install/update/remove refuse to run while a transaction is pending. |
 
 ## Options
 
@@ -59,11 +60,19 @@ Integration declarations are sticky: an update without `--with` keeps previously
 | `5` | CONFLICT | Unresolved file/hook conflict. No conflicting write is performed. |
 | `6` | VALIDATION | Framework integrity, installed-manifest validation, or malformed managed-block validation failed. |
 
+## Crash safety and recovery
+
+An install writes `.agentic/TRANSACTION` before its first target mutation. The journal records backup paths, planned creates/replaces with expected hashes, state-file backups with expected hashes, orphan-strip hashes, hook sources, and whether framework state existed beforehand. SIGKILL is not trapped; a killed process leaves the journal behind. `--status` then reports `interrupted transaction detected`, and install/update/remove exit `6` until recovery.
+
+`--recover` validates every journal field before acting. Relative paths are rejected if they traverse upward, are absolute, pass through a symlink, or point into `.agentic`; backup paths must be under the journal's `.agentic/backups/<id>` directory; hook names must be plain basenames; and hash fields must be 64-character SHA-256 digests. Validation failure exits `6` and leaves the journal untouched, so no record is partially applied. After validation, recovery restores matching files from backup, removes created files whose hashes still match the plan, preserves files with changed hashes and warns, removes state that the interrupted apply created, and deletes the journal. State documents and `ORPHAN_STRIP` records store the hash of the generated result; a post-interruption edit no longer matches and is preserved instead of overwritten or deleted.
+
+The manifest is committed by a same-filesystem rename after its digest is written to the journal. Recovery compares that digest to the installed manifest: a match proves the commit completed and the install is kept; a mismatch means rollback. A journal marked committed with a mismatched digest is a hard validation error, not an automatic rollback.
+
 ## Project detection (read-only)
 
 `--detect` reads `config/detection.json` and reports evidence, not decisions. It never installs a runtime, downloads a tool, writes to the target, or changes profile selection. Missing facts remain `TBD`.
 
-- Ecosystem rules match basename globs such as `package.json`, `pyproject.toml`, `*.csproj`, and `Dockerfile`.
+- Ecosystem rules match basename globs such as `package.json`, `pyproject.toml`, `*.csproj`, and `Dockerfile`. Explicit stack IDs include `node`, `python`, `php`, `go`, `rust`, `ruby`, `dotnet`, `jvm`, `infra`, `scripts`, `nextjs`, `react`, `django`, `drf`, `fastapi`, `express`, `postgres`, and `redis`.
 - A signal may carry a weight (`:3` for a strong file, default `1`). Aggregate scores map to `high` (`>= 3`), `medium` (`>= 2`), `low` (`>= 1`), or `unknown` (`0`).
 - Content hints use `file[word]`, for example `package.json[workspaces]` and `Cargo.toml[workspace]`. The word check is a literal substring test and is evidence only.
 - Root-level markers such as `pnpm-workspace.yaml`, `turbo.json`, `go.work`, `Cargo.toml[workspace]`, and `package.json[workspaces]` identify a monorepo. Nested directories with their own evidence are reported as workspaces; nested children of a reported workspace are not double-counted.

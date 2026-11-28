@@ -1,5 +1,5 @@
 ---
-name: Database Migration
+name: database-migration
 description: Use when changing database schema, constraints, indexes, or data, or when planning a backfill, destructive migration, or rollback.
 ---
 

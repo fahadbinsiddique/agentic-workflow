@@ -1,5 +1,5 @@
 ---
-name: Feature Development
+name: feature-development
 description: Use when implementing an approved feature task end-to-end, from context loading and impact analysis through implementation, verification, review, documentation, and handoff.
 ---
 

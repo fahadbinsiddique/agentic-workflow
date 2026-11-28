@@ -1,5 +1,5 @@
 ---
-name: Security Audit
+name: security-audit
 description: Use when auditing authentication, authorization, input handling, secrets, dependencies, file uploads, or deployment security, or before a security-sensitive release.
 ---
 

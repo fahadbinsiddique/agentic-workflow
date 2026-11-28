@@ -94,20 +94,69 @@ ai_manifest_add_integration() {
 }
 
 ai_manifest_add_skill() {
-  local id="$1" enabled="${2:-true}"
+  local record="$1" id enabled
+  if [[ "$record" == *"|"* ]]; then
+    id="${record%%|*}"
+    enabled="${record#*|}"
+  else
+    id="$record"
+    enabled="true"
+  fi
+  [[ "$enabled" == "true" || "$enabled" == "false" ]] || enabled="true"
   AI_MANIFEST_SKILLS+=("$id|$enabled")
 }
 
-# Write the installed manifest. Called only after a successful apply.
-ai_manifest_write() {
+# Atomically update enabled states for skills already recorded in an installed
+# manifest. All other manifest content is preserved byte-for-byte.
+ai_manifest_update_skill_states() {
+  local target="$1"; shift
+  local dir="$target/.agentic" f tmp line record id enabled suffix
+  f="$dir/manifest.json"
+  [[ -f "$f" && ! -L "$f" ]] || return 1
+  tmp="$dir/.manifest.skills.tmp.$$"
+  {
+    while IFS= read -r line; do
+      for record in "$@"; do
+        IFS='|' read -r id enabled <<< "$record"
+        [[ "$enabled" == "true" || "$enabled" == "false" ]] || continue
+        if [[ "$line" == *"{\"id\":\"$id\",\"enabled\":"* ]]; then
+          suffix=""
+          [[ "$line" == *, ]] && suffix=","
+          line="    {\"id\":\"$id\",\"enabled\":$enabled}$suffix"
+        fi
+      done
+      printf '%s\n' "$line"
+    done < "$f"
+  } > "$tmp" || {
+    rm -f "$tmp"
+    return 1
+  }
+  if ! ai_validate_installed_manifest "$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  if cmp -s "$tmp" "$f"; then
+    rm -f "$tmp"
+    return 0
+  fi
+  mv "$tmp" "$f" || {
+    rm -f "$tmp"
+    return 1
+  }
+  return 0
+}
+
+# Stage a canonical manifest in a same-directory temporary file and print its
+# path. The caller records the digest before ai_manifest_commit performs the
+# atomic rename, so a SIGKILL can be classified as committed or interrupted.
+ai_manifest_stage() {
   local target="$1" version="$2" profile="$3" date="$4" installed_at="$5"
-  local dir="$target/.agentic" f tmp record first=1
+  local dir="$target/.agentic" tmp record id enabled first=1
   [[ -L "$dir" ]] && {
     ai_error "state directory is a symlink: $dir"
     return 1
   }
   mkdir -p "$dir" || return 1
-  f="$dir/manifest.json"
   tmp="$dir/.manifest.json.tmp.$$"
 
   {
@@ -164,16 +213,33 @@ ai_manifest_write() {
     return 1
   fi
 
-  # An idempotent re-run must not rewrite an identical manifest.
-  if [[ -f "$f" ]] && cmp -s "$tmp" "$f"; then
+  printf '%s\n' "$tmp"
+  return 0
+}
+
+# Commit a staged manifest with a single same-filesystem rename. An idempotent
+# re-run removes the staged copy without touching the installed manifest.
+ai_manifest_commit() {
+  local target="$1" tmp="$2"
+  local f="$target/.agentic/manifest.json"
+  [[ -f "$tmp" ]] || return 1
+  [[ -f "$f" ]] && cmp -s "$tmp" "$f" && {
     rm -f "$tmp"
     return 0
-  fi
+  }
   mv "$tmp" "$f" || {
     rm -f "$tmp"
     return 1
   }
   return 0
+}
+
+# Backward-compatible single-call writer.
+ai_manifest_write() {
+  local target="$1" version="$2" profile="$3" date="$4" installed_at="$5"
+  local tmp
+  tmp="$(ai_manifest_stage "$target" "$version" "$profile" "$date" "$installed_at")" || return 1
+  ai_manifest_commit "$target" "$tmp"
 }
 
 ai_validate_installed_manifest() {
@@ -213,11 +279,13 @@ ai_validate_installed_manifest() {
       return 1
     }
   done < <(sed -n 's/.*{"integration":"\([^"]*\)".*/\1/p' "$f")
-  while IFS= read -r line; do
-    [[ "$line" == *"|"* ]] || {
-      ai_error "malformed installed-manifest skill record: $line"
+  local id enabled
+  while IFS='|' read -r id enabled; do
+    if [[ -z "$id" || -z "$enabled" || \
+          "$enabled" != "true" && "$enabled" != "false" ]]; then
+      ai_error "malformed installed-manifest skill record: $id|$enabled"
       return 1
-    }
+    fi
   done < <(sed -n 's/.*{"id":"\([^"]*\)","enabled":\([^}]*\)}.*/\1|\2/p' "$f")
   return 0
 }

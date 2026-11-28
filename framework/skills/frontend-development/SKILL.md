@@ -1,5 +1,5 @@
 ---
-name: Frontend Development
+name: frontend-development
 description: Use when building or changing UI components, pages, forms, navigation, responsive behavior, accessibility, or frontend state and API integration.
 ---
 
