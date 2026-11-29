@@ -919,7 +919,7 @@ ai_journal_invalid() {
 ai_journal_validate() {
   local target="$1" journal schema status commit_hash manifest_hash backup_dir
   local backup_dir_existed manifest_existed state_dir_existed hooks_enabled
-  local kind action dst expected backup_rel backup_digest created extra name hash field value
+  local kind action dst expected backup_rel backup_digest created extra name hash field value manifest
 
   journal="$(ai_transaction_path "$target")"
   [[ -f "$journal" && ! -L "$journal" ]] || {
@@ -928,6 +928,18 @@ ai_journal_validate() {
   }
   [[ ! -L "$target/.agentic" ]] || {
     ai_journal_invalid "state directory is a symlink: $target/.agentic"
+    return $?
+  }
+  # Manifest provenance is never trusted through a symlink or a non-regular
+  # path. This runs before any recovery mutation, including the committed fast
+  # path, so a matching digest cannot launder an unsafe manifest.
+  manifest="$target/.agentic/manifest.json"
+  [[ ! -L "$manifest" ]] || {
+    ai_journal_invalid "manifest is a symlink: $manifest"
+    return $?
+  }
+  [[ ! -e "$manifest" || -f "$manifest" ]] || {
+    ai_journal_invalid "manifest is not a regular file: $manifest"
     return $?
   }
 
@@ -1206,7 +1218,7 @@ ai_transaction_recover() {
   commit_hash="$(ai_journal_read_field "$target" commit_hash)"
   manifest_hash="$(ai_journal_read_field "$target" manifest_hash)"
   manifest="$target/.agentic/manifest.json"
-  if [[ -n "$commit_hash" && -f "$manifest" ]]; then
+  if [[ -n "$commit_hash" && -f "$manifest" && ! -L "$manifest" ]]; then
     current_hash="$(ai_hash_file "$manifest" 2>/dev/null || true)"
     if [[ "$current_hash" == "$commit_hash" ]]; then
       ai_journal_remove "$target"

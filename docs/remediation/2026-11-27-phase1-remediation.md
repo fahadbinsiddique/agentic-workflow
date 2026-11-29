@@ -255,7 +255,7 @@ Phase 1 and its recovery-journal hardening are complete and verified. Phase 2 ha
 
 ## Remediation — REV-JOURNAL-FAILCLOSED
 
-- **Status:** fixed in this remediation; awaiting independent re-review. The independent review report `docs/reviews/2026-11-28-phase1-final-approval-review.md` was not modified to claim approval.
+- **Status:** fixed in this remediation; the later independent re-review identified the follow-up `REV-SYMLINKED-MANIFEST-RECOVERY` documented below. The independent review reports were not modified to claim approval.
 - **Blocker:** `REV-JOURNAL-FAILCLOSED`.
 - **Root cause:** `ai_transaction_pending()` returned not-pending immediately for `status|committed` before `ai_journal_validate()` ran. Callers checked only `ai_transaction_pending`, so `install`, `--update`, and `--remove` could mutate with a malformed committed journal. `--recover` was already fail-closed.
 - **Minimal fix:**
@@ -280,3 +280,65 @@ Phase 1 and its recovery-journal hardening are complete and verified. Phase 2 ha
   - `bash bin/agentic-init --check` → `framework integrity PASS`; manifests PASS.
   - `git diff --check` → clean.
 - **Remaining limitations:** independent re-review still required; no approval claimed. `ai_transaction_pending` still relies on `ai_journal_validate`, which validates journal shape/paths/digests, not full semantic manifest JSON beyond digest matching. `ai_transaction_recover` committed path retains original `commit_hash` semantics. No macOS/WSL/Windows/Bash 3.2 verification. Production readiness `NOT READY`.
+
+---
+
+## Remediation — REV-SYMLINKED-MANIFEST-RECOVERY
+
+- **Status:** fixed in this remediation; a fresh independent re-review is still required. No Phase 1 approval or production-readiness claim is made.
+- **Source report:** `docs/reviews/2026-11-29-phase1-final-rereview.md`. That report and `docs/reviews/2026-11-28-phase1-final-approval-review.md` were left immutable.
+
+### Root cause verified in source
+
+- `lib/journal.sh:28` requires `-f "$manifest" && ! -L "$manifest"` before `ai_transaction_pending` treats a committed journal as not-pending. This is why `install`, `--update`, `--remove`, and `--status` already rejected a symlinked manifest.
+- Before this fix, `lib/installer.sh:1209` (pre-fix numbering) tested only `-n "$commit_hash" && -f "$manifest"` in the `ai_transaction_recover` committed fast path. Bash `-f` follows symlinks, and `ai_hash_file` (`lib/common.sh:20-30`) also hashes through the symlink. When the symlink target matched `commit_hash`, recovery treated the transaction as atomically committed.
+- The journal was deleted at `lib/installer.sh:1212` by `ai_journal_remove "$target"`. That helper (`lib/journal.sh:122-127`) removes `.agentic/TRANSACTION` and matching `.TRANSACTION.tmp.*` files. No manifest, backup, or user-file deletion occurred in the observed reproduction; the wrongly consumed object was the journal.
+- No destructive recovery cleanup occurred before symlink validation on the final-journal path. `ai_journal_validate` was called first at `lib/installer.sh:1203` and is read-only. The temp-journal cleanup at `1188-1195` belongs only to the no-final-journal branch and was not involved.
+- `ai_journal_validate` did not previously check the type or symlink state of `.agentic/manifest.json`, so a matching hash could launder an unsafe manifest only in the recovery committed path.
+
+### Fix applied
+
+- `lib/installer.sh`, `ai_journal_validate`: added an early manifest type/symlink check immediately after the journal and `.agentic` checks, before schema/record validation and before any caller can mutate state.
+  - A symlinked `.agentic/manifest.json` returns `AI_EXIT_VALIDATION` (exit 6 from the CLI).
+  - A present manifest that is not a regular file also returns `AI_EXIT_VALIDATION`.
+  - A missing manifest is not rejected by this shape check; existing manifest-existed/provenance rules still apply.
+- `lib/installer.sh`, `ai_transaction_recover`: the committed fast path now requires `-f "$manifest" && ! -L "$manifest"` in addition to a non-empty `commit_hash` and exact SHA-256 match. It mirrors `ai_transaction_pending` and prevents a matching symlink-target digest from being sufficient proof.
+- `tests/installer/p3-journal-failclosed.sh`: snapshots now include symlinks and their link targets; all relevant paths include `--status`; new cases cover committed matching symlink, committed mismatching symlink, pending symlink, valid regular committed, valid regular pending, symlink-target preservation, journal/backup preservation, repeated rejected recovery, and repeated successful pending recovery.
+- No CLI dispatch, pending-journal contract, backup rule, mktemp rule, or Phase 2 code was changed.
+
+### Data-preservation evidence
+
+For committed matching symlink, committed mismatching symlink, and pending symlink cases across `install`, `--update`, `--remove`, `--recover`, and `--status`:
+
+- exit code is `6`;
+- recursive file/symlink snapshot is unchanged;
+- `.agentic/TRANSACTION` is preserved;
+- `.agentic/manifest.json` remains the same symlink and is not replaced or deleted;
+- `.agentic/real-manifest` bytes are unchanged;
+- `.agentic/backups/B1/keep.txt` is preserved;
+- `user-file.txt` remains unchanged;
+- two consecutive `--recover` attempts produce the same exit and the same snapshot.
+
+Regular committed journals still proceed for `install`, `--update`, `--remove`, `--recover`, and `--status`. Regular pending journals still report interrupted on `--status`, refuse `install`/`--update`/`--remove` with exit 6, and recover successfully and idempotently.
+
+### Verification evidence
+
+- `bash tests/installer/p3-journal-failclosed.sh` → exit 0; `Passed: 316`, `Failed: 0`.
+- `bash tests/run-tests.sh` → exit 0; `Suites run: 25`, `Suites failed: 0`; summed `Passed: 1266`, `Failed: 0`.
+- `env -i PATH=/usr/bin:/bin HOME=/tmp LC_ALL=C LANG=C bash tests/run-tests.sh` → exit 0; `Suites run: 25`, `Suites failed: 0`; summed `Passed: 1266`, `Failed: 0`.
+- `bash /tmp/opencode/independent-rev-journal-failclosed.sh` → exit 0; `Passed: 323`, `Failed: 0` (the three previous symlink-recovery failures are now passing).
+- `bash /tmp/opencode/independent-symlink-fix-probe.sh` → exit 0; `Passed: 151`, `Failed: 0`. This out-of-tree probe independently covered matching/mismatching/pending symlinks, all five CLI paths, target-byte preservation, and repeated recovery.
+- `bash -n bin/agentic-init lib/*.sh tests/*.sh tests/*/*.sh` → exit 0; no output.
+- `bash bin/agentic-init --check` → exit 0; `framework integrity PASS (agentic-init 0.1.0)`; manifests PASS.
+- Installed validator positive: full install to a temp target followed by `bash "$T/scripts/validate-docs.sh"` → exit 0; `Passed: 10`, `Warnings: 0`, `Failures: 0`.
+- Installed validator negative: after changing an installed skill name to `Backend_API`, `bash "$T/scripts/validate-docs.sh"` → exit 1; `Passed: 9`, `Warnings: 0`, `Failures: 1`; failure: `skill name must be lowercase kebab-case`.
+- `git diff --check` → exit 0; no output.
+- Review-report hashes remained unchanged: original `19a5001e3ca34146dfbe7183c3f15bf435001994ff62edac597d4be78ce9b19a`; re-review `c5ae6258e4f50bf4092b0ec388cff6a12a60495a476212b9ba24e549b5b7102c`.
+
+### Remaining limitations
+
+- A fresh independent re-review is required before any Phase 1 closure decision. This remediation entry does not claim approval.
+- `ai_journal_validate` still validates journal shape, path containment, symlink components, and digest formats; it does not parse the full semantic JSON of the installed manifest beyond recorded digest checks.
+- Only the current Linux/Bash environment was exercised. No macOS, Windows, WSL, BSD, or Bash 3.2 claim is made. `shellcheck` was not used.
+- The committed journal used in remove-path tests is an injected stale journal fixture; normal installs remove their journal after commit. No remove-flow behavior was changed.
+- Phase 2 remains untouched. Production readiness remains `NOT READY`.
