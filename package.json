@@ -1,5 +1,5 @@
 {
-  "name": "agentic-engineering-framework",
+  "name": "@fahadbinsiddique/aef",
   "version": "0.1.0",
   "description": "Universal, manifest-driven agentic engineering framework installer (agentic-init).",
   "license": "MIT",
@@ -9,16 +9,15 @@
     "agentic-init": "./bin/agentic-init"
   },
   "files": [
-    "bin",
-    "lib",
-    "config",
-    "profiles",
-    "framework",
+    "bin/agentic-init",
+    "lib/*.sh",
+    "config/*.json",
+    "profiles/*.json",
     "adapters",
-    "docs",
+    "framework",
     "VERSION",
-    "LICENSE",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=14.0.0"
