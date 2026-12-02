@@ -13,8 +13,7 @@ cleanup() { rm -rf "$TMP_BASE"; }
 trap cleanup EXIT
 
 file_has() {
-  local needle="$1" file="$2" label="$3"
-  if [[ -f "$file" ]] && grep -qF "$needle" "$file"; then t_pass "$label"; else t_fail "$label"; fi
+  t_file_has "$2" "$1" "$3"
 }
 
 backup_has() {
@@ -27,7 +26,7 @@ backup_has() {
 }
 
 snapshot() {
-  find "$1" -print 2>/dev/null | LC_ALL=C sort
+  t_snapshot_tree "$1"
 }
 
 output_has() {
@@ -76,6 +75,7 @@ t_status 0 "full fixture for rollback succeeds" \
 printf 'USER TASKS EDIT\n' >> "$TARGET/docs/TASKS.md"
 SHIM="$TMP_BASE/shim"
 FLAG="$TMP_BASE/cp-failed"
+CP_BIN="$(command -v cp)" || { t_fail "cp is available"; exit 1; }
 mkdir -p "$SHIM"
 cat > "$SHIM/cp" <<EOF
 #!/usr/bin/env bash
@@ -85,7 +85,7 @@ for arg in "\$@"; do
     exit 1
   fi
 done
-exec /bin/cp "\$@"
+exec "$CP_BIN" "\$@"
 EOF
 chmod +x "$SHIM/cp"
 t_status 1 "injected apply failure returns an error" \

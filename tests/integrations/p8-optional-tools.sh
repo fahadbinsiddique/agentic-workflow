@@ -83,7 +83,7 @@ done
 output_lacks "uipro" "uipro is absent from canonical files" "$CANONICAL_OUTPUT"
 
 # --- Invalid opt-ins are rejected before any write. ---
-BEFORE_TARGET="$(cd "$TARGET" && find . -type f -print | LC_ALL=C sort)"
+BEFORE_TARGET="$(t_snapshot_tree "$TARGET")"
 t_status 2 "unknown integration id is rejected" \
   "$CLI" "$TARGET" --with bogus --no-hooks
 t_status 2 "duplicate integration id is rejected" \
@@ -91,7 +91,7 @@ t_status 2 "duplicate integration id is rejected" \
 t_status 2 "--with without a value is rejected" "$CLI" "$TARGET" --with
 t_status 2 "--with cannot be combined with --clear-integrations" \
   "$CLI" "$TARGET" --clear-integrations --with graphify --no-hooks
-t_eq "$BEFORE_TARGET" "$(cd "$TARGET" && find . -type f -print | LC_ALL=C sort)" \
+t_eq "$BEFORE_TARGET" "$(t_snapshot_tree "$TARGET")" \
   "invalid opt-ins write nothing"
 
 # --- Declarations are sticky across updates and explicit to clear. ---

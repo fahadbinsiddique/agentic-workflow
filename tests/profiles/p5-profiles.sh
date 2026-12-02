@@ -17,6 +17,10 @@ CLI="$ROOT/bin/agentic-init"
 TMP_BASE="$(mktemp -d "${TMPDIR:-/tmp}/agentic-init-p5.XXXXXX")" || exit 1
 cleanup() { rm -rf "$TMP_BASE"; }
 trap cleanup EXIT
+# Never pass the real repository to a mutating action, even when a usage error
+# is expected first. AEF-024.
+USAGE_TARGET="$TMP_BASE/profile-usage-target"
+mkdir -p "$USAGE_TARGET"
 
 SRC_MANIFEST="$(ai_load_source_manifest "$ROOT")"
 
@@ -40,7 +44,7 @@ fi
 t_true "profile registry cross-checks the source inventory" \
   ai_validate_profiles "$ROOT" "$SRC_MANIFEST"
 t_output_has "profiles/*.json PASS" "CLI check reports profile validation" "$CLI" --check
-t_status 2 "unknown profile remains a usage error" "$CLI" --profile bogus --dry-run .
+t_status 2 "unknown profile remains a usage error" "$CLI" --profile bogus --dry-run "$USAGE_TARGET"
 
 for larger in core full enterprise; do
   case "$larger" in

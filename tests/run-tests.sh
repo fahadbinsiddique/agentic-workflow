@@ -1,51 +1,98 @@
 #!/usr/bin/env bash
 # agentic-init zero-dependency test aggregator.
-# Runs every structural and behavioral suite; fails if any suite fails.
+# Discovers every suite under tests/*/*.sh deterministically, refuses empty
+# suites, and fails if any suite fails. --root exists for the runner self-test;
+# normal runs always use the repository that contains this script.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT" || exit 1
+LIST_ONLY=0
 
-suites=(
-  tests/structure/p1-structure.sh
-  tests/installer/p2-structure.sh
-  tests/installer/p2-libraries.sh
-  tests/installer/p2-cli.sh
-  tests/installer/p3-structure.sh
-  tests/merger/p3-merge.sh
-  tests/installer/p3-install.sh
-  tests/installer/p3-hooks.sh
-  tests/installer/p3-rollback.sh
-  tests/installer/p3-interrupted-install.sh
-  tests/installer/p3-journal-failclosed.sh
-  tests/detector/p4-structure.sh
-  tests/detector/p4-detect.sh
-  tests/profiles/p5-structure.sh
-  tests/profiles/p5-profiles.sh
-  tests/adapters/p6-adapters.sh
-  tests/updater/p7-update.sh
-  tests/updater/p7-remove.sh
-  tests/detector/p8-edge.sh
-  tests/installer/p8-existing-files.sh
-  tests/installer/p8-targets.sh
-  tests/profiles/p8-switches.sh
-  tests/updater/p8-lifecycle.sh
-  tests/integrations/p8-optional-tools.sh
-  tests/skills/skills-funnel.sh
-)
+while (($#)); do
+  case "$1" in
+    --list)
+      LIST_ONLY=1
+      shift
+      ;;
+    --root)
+      if (($# < 2)); then
+        printf 'run-tests: --root requires a directory\n' >&2
+        exit 2
+      fi
+      ROOT="$(cd "$2" 2>/dev/null && pwd)" || {
+        printf 'run-tests: invalid root: %s\n' "$2" >&2
+        exit 2
+      }
+      shift 2
+      ;;
+    -h|--help)
+      printf 'Usage: %s [--list] [--root DIR]\n' "${BASH_SOURCE[0]}"
+      exit 0
+      ;;
+    *)
+      printf 'run-tests: unknown option: %s\n' "$1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+cd "$ROOT" || exit 1
+if [[ ! -d "$ROOT/tests" ]]; then
+  printf 'run-tests: missing tests directory: %s/tests\n' "$ROOT" >&2
+  exit 1
+fi
+
+suites=()
+while IFS= read -r suite; do
+  [[ -n "$suite" ]] || continue
+  rel="${suite#"$ROOT"/}"
+  rest="${rel#tests/}"
+  # Exactly one directory level below tests/: tests/<dir>/<suite>.sh
+  [[ "$rest" == */*.sh ]] || continue
+  [[ "$rest" != */*/* ]] || continue
+  case "$rel" in
+    tests/test-lib.sh|tests/run-tests.sh) continue ;;
+  esac
+  suites+=("$suite")
+done < <(find "$ROOT/tests" -type f -name '*.sh' -print 2>/dev/null | LC_ALL=C sort)
+
+if [[ "$LIST_ONLY" == "1" ]]; then
+  for suite in "${suites[@]}"; do
+    printf '%s\n' "${suite#"$ROOT"/}"
+  done
+  exit 0
+fi
+
+if ((${#suites[@]} == 0)); then
+  printf 'run-tests: no test suites discovered under %s/tests/*/*.sh\n' "$ROOT" >&2
+  exit 1
+fi
+
+empty=0
+for suite in "${suites[@]}"; do
+  if [[ ! -s "$suite" ]]; then
+    printf 'run-tests: empty test suite: %s\n' "${suite#"$ROOT"/}" >&2
+    empty=$((empty + 1))
+  fi
+done
+if ((empty > 0)); then
+  printf 'run-tests: refusing to run with %d empty suite(s)\n' "$empty" >&2
+  exit 1
+fi
 
 suite_fail=0
 for suite in "${suites[@]}"; do
-  printf '\n===== %s =====\n' "$suite"
+  rel="${suite#"$ROOT"/}"
+  printf '\n===== %s =====\n' "$rel"
   if bash "$suite"; then
-    printf -- '===== %s: PASS =====\n' "$suite"
+    printf -- '===== %s: PASS =====\n' "$rel"
   else
-    printf -- '===== %s: FAIL =====\n' "$suite" >&2
+    printf -- '===== %s: FAIL =====\n' "$rel" >&2
     suite_fail=$((suite_fail + 1))
   fi
 done
 
 printf '\n===== Summary =====\n'
-printf 'Suites run: %d\nSuites failed: %d\n' "${#suites[@]}" "$suite_fail"
+printf 'Suites discovered: %d\nSuites failed: %d\n' "${#suites[@]}" "$suite_fail"
 ((suite_fail == 0)) || exit 1
 exit 0

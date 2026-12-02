@@ -96,13 +96,31 @@ run_cli() {
 # --- Invalid committed journals fail closed across every transaction entry point. ---
 
 run_invalid_case() {
-  local label="$1" mutator="$2" op="$3"
+  local label="$1" op="$2"
   local t="$TMP_BASE/${label}-${op}"
   make_installed "$t" || { t_fail "setup installed target for $label/$op"; return; }
   prepare_backups "$t" || { t_fail "setup backup for $label/$op"; return; }
-  journal_header "$t" committed x > "$t/.agentic/TRANSACTION"
-  # shellcheck disable=SC2295
-  eval "$mutator" >/dev/null 2>&1 || true
+  case "$label" in
+    invalid-schema)
+      journal_header "$t" committed x 999 > "$t/.agentic/TRANSACTION"
+      ;;
+    invalid-id)
+      journal_header "$t" committed "" > "$t/.agentic/TRANSACTION"
+      ;;
+    missing-field)
+      journal_header "$t" committed x | sed '/^backup_dir|/d' > "$t/.agentic/TRANSACTION"
+      ;;
+    invalid-backup-path)
+      journal_header "$t" committed x | sed 's#backup_dir|.*#backup_dir|../evil#' > "$t/.agentic/TRANSACTION"
+      ;;
+    invalid-manifest-provenance)
+      journal_header "$t" committed x | sed 's#manifest_hash|.*#manifest_hash|not-a-digest#' > "$t/.agentic/TRANSACTION"
+      ;;
+    *)
+      t_fail "unknown invalid-journal fixture: $label"
+      return
+      ;;
+  esac
   local before after rc output
   before="$(snapshot "$t")"
   output="$(run_cli "$op" "$t" 2>&1)" || rc=$?
@@ -117,20 +135,11 @@ run_invalid_case() {
 }
 
 for op in install update remove recover status; do
-  # Invalid schema + committed status.
-  run_invalid_case invalid-schema 'printf "schema|999\n" > "'"$TMP_BASE"'/invalid-schema-'"$op"'/.agentic/TRANSACTION.schema"; { journal_header "'"$TMP_BASE"'/invalid-schema-'"$op"'" committed x 999; } > "'"$TMP_BASE"'/invalid-schema-'"$op"'/.agentic/TRANSACTION"' "$op"
-
-  # Invalid transaction ID + committed status.
-  run_invalid_case invalid-id 'journal_header "'"$TMP_BASE"'/invalid-id-'"$op"'" committed "" > "'"$TMP_BASE"'/invalid-id-'"$op"'/.agentic/TRANSACTION"' "$op"
-
-  # Missing required field + committed status.
-  run_invalid_case missing-field 'journal_header "'"$TMP_BASE"'/missing-field-'"$op"'" committed x | sed "/^backup_dir|/d" > "'"$TMP_BASE"'/missing-field-'"$op"'/.agentic/TRANSACTION"' "$op"
-
-  # Invalid backup path + committed status.
-  run_invalid_case invalid-backup-path 'journal_header "'"$TMP_BASE"'/invalid-backup-path-'"$op"'" committed x | sed "s#backup_dir|.*#backup_dir|../evil#" > "'"$TMP_BASE"'/invalid-backup-path-'"$op"'/.agentic/TRANSACTION"' "$op"
-
-  # Invalid manifest provenance + committed status.
-  run_invalid_case invalid-manifest-provenance 'journal_header "'"$TMP_BASE"'/invalid-manifest-provenance-'"$op"'" committed x | sed "s#manifest_hash|.*#manifest_hash|not-a-digest#" > "'"$TMP_BASE"'/invalid-manifest-provenance-'"$op"'/.agentic/TRANSACTION"' "$op"
+  run_invalid_case invalid-schema "$op"
+  run_invalid_case invalid-id "$op"
+  run_invalid_case missing-field "$op"
+  run_invalid_case invalid-backup-path "$op"
+  run_invalid_case invalid-manifest-provenance "$op"
 done
 
 # --- Valid committed journal: not pending; existing committed detection preserved. ---

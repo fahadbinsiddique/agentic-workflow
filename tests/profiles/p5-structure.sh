@@ -84,8 +84,17 @@ check_lacks "required_files=(" framework/scripts/validate-docs.sh "copied valida
 check_has '"profile": "' framework/scripts/validate-docs.sh "copied validator reads the installed profile"
 check_has 'agentic-init:managed-hook-chain' framework/scripts/install-hooks.sh "copied hook installer uses the managed marker"
 check_has 'agentic-init-user' framework/scripts/install-hooks.sh "copied hook installer preserves user hooks"
-check_has 'tests/profiles/p5-structure.sh' tests/run-tests.sh "P5 structure suite is registered"
-check_has 'tests/profiles/p5-profiles.sh' tests/run-tests.sh "P5 behavior suite is registered"
+check_lacks 'tests/structure/p1-structure.sh' tests/run-tests.sh \
+  "runner has no hardcoded suite registration"
+runner_list="$(bash tests/run-tests.sh --list 2>/dev/null)"
+for suite in tests/profiles/p5-structure.sh tests/profiles/p5-profiles.sh; do
+  if [[ "$runner_list" == *"$suite"* ]]; then
+    pass "runner discovers $suite"
+  else
+    fail "runner does not discover $suite"
+    wiring_fail=$((wiring_fail + 1))
+  fi
+done
 
 if grep -R -nE '\b(curl|wget|npm install|pip install|apt-get install|brew install)\b' \
     bin lib framework/scripts/install-hooks.sh framework/scripts/validate-docs.sh >/dev/null 2>&1; then
