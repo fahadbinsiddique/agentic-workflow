@@ -1,5 +1,5 @@
 ---
-name: Debugging
+name: debugging
 description: Use when investigating a defect, failing test, regression, unexpected behavior, performance issue, or intermittent failure.
 ---
 

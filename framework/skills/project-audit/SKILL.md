@@ -1,5 +1,5 @@
 ---
-name: Project Audit
+name: project-audit
 description: Use when onboarding to an existing repository, before a major initiative, or when asked for a read-only engineering audit of structure, stack, documentation, tests, security, and technical debt.
 ---
 

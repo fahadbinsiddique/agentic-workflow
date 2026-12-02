@@ -96,6 +96,20 @@ done
 skill_count="$(find framework/skills -mindepth 2 -maxdepth 2 -name SKILL.md -type f | wc -l | tr -d ' ')"
 [[ "$skill_count" == "9" ]] && pass "skills: 9" || fail "skills: expected 9, got $skill_count"
 
+skill_name_fail=0
+while IFS= read -r skill_file; do
+  skill_id="$(basename "$(dirname "$skill_file")")"
+  skill_name="$(sed -n 's/^name:[[:space:]]*//p' "$skill_file" | head -n 1)"
+  if [[ ! "$skill_name" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
+    fail "source skill name is not lowercase kebab-case: $skill_file ($skill_name)"
+    skill_name_fail=$((skill_name_fail + 1))
+  elif [[ "$skill_name" != "$skill_id" ]]; then
+    fail "source skill name does not match directory: $skill_file ($skill_name != $skill_id)"
+    skill_name_fail=$((skill_name_fail + 1))
+  fi
+done < <(find framework/skills -mindepth 2 -maxdepth 2 -name SKILL.md -type f | LC_ALL=C sort)
+((skill_name_fail == 0)) && pass "source skill names match their kebab-case directory ids"
+
 version="$(tr -d '[:space:]' < VERSION)"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]] && pass "VERSION: $version" || fail "invalid VERSION: $version"
 

@@ -24,6 +24,8 @@ source lib/merge.sh
 source lib/hooks.sh
 # shellcheck source=../../lib/integrations.sh
 source lib/integrations.sh
+# shellcheck source=../../lib/journal.sh
+source lib/journal.sh
 # shellcheck source=../../lib/installer.sh
 source lib/installer.sh
 

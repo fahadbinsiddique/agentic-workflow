@@ -17,7 +17,7 @@ cleanup() { rm -rf "$TMP_BASE"; }
 trap cleanup EXIT
 
 snapshot() {
-  find "$1" -print 2>/dev/null | LC_ALL=C sort
+  t_snapshot_tree "$1"
 }
 
 output_has() {
@@ -175,6 +175,36 @@ output_has "Stack: dotnet - .NET - high confidence" \
 output_has "evidence: odd%7Cname%2C1.csproj" \
   "delimiter characters are encoded in evidence" "$odd_output"
 output_lacks "odd|name,1.csproj" "raw delimiters are not emitted" "$odd_output"
+
+# --- Requested framework/datastore rules emit their own stack IDs. ---
+declare -a specific_ids=(nextjs react django drf fastapi express postgres redis)
+for id in "${specific_ids[@]}"; do
+  dir="$TMP_BASE/specific-$id"
+  mkdir -p "$dir"
+  case "$id" in
+    nextjs)   printf 'module.exports = {}\n' > "$dir/next.config.js" ;;
+    react)    printf '{"dependencies":{"react":"18.0.0"}}\n' > "$dir/package.json" ;;
+    django)   printf '#!/usr/bin/env python\n' > "$dir/manage.py"
+              printf 'django==5.0\n' > "$dir/requirements.txt" ;;
+    drf)      printf 'djangorestframework==3.15\n' > "$dir/requirements.txt" ;;
+    fastapi)  printf 'fastapi==0.110\n' > "$dir/requirements.txt" ;;
+    express)  printf '{"dependencies":{"express":"4.18.0"}}\n' > "$dir/package.json" ;;
+    postgres) printf '{"dependencies":{"pg":"8.11.0"}}\n' > "$dir/package.json" ;;
+    redis)    printf '{"dependencies":{"redis":"4.6.0"}}\n' > "$dir/package.json" ;;
+  esac
+  specific_output="$("$CLI" --detect "$dir" 2>&1)"
+  case "$id" in
+    nextjs)   needle='Stack: nextjs - Next.js - high confidence' ;;
+    react)    needle='Stack: react - React - high confidence' ;;
+    django)   needle='Stack: django - Django - high confidence' ;;
+    drf)      needle='Stack: drf - Django REST Framework - high confidence' ;;
+    fastapi)  needle='Stack: fastapi - FastAPI - high confidence' ;;
+    express)  needle='Stack: express - Express - high confidence' ;;
+    postgres) needle='Stack: postgres - PostgreSQL - medium confidence' ;;
+    redis)    needle='Stack: redis - Redis - medium confidence' ;;
+  esac
+  output_has "$needle" "$id has an explicit detection rule" "$specific_output"
+done
 
 # --- Usage and preflight errors remain distinct. ---
 t_status 2 "--detect --force is a usage error" "$CLI" --detect --force "$NODE"

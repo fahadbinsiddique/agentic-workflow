@@ -10,7 +10,7 @@ source tests/test-lib.sh
 
 required=(
   bin/agentic-init
-  lib/common.sh lib/validator.sh lib/backup.sh lib/installer.sh
+  lib/common.sh lib/validator.sh lib/backup.sh lib/journal.sh lib/installer.sh
   tests/test-lib.sh tests/run-tests.sh
   tests/installer/p2-structure.sh
   tests/installer/p2-cli.sh

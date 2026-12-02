@@ -50,6 +50,35 @@ t_output_has() {
   fi
 }
 
+# File assertions fail closed: a missing target is a failure for both positive
+# and negative checks. A negative check must never pass merely because the file
+# it was supposed to inspect does not exist.
+t_file_has() {
+  local file="$1" needle="$2" label="$3"
+  if [[ ! -f "$file" ]]; then
+    t_fail "$label (missing file: $file)"
+    return 0
+  fi
+  if grep -qF -- "$needle" "$file"; then
+    t_pass "$label"
+  else
+    t_fail "$label (missing '$needle' in $file)"
+  fi
+}
+
+t_file_lacks() {
+  local file="$1" needle="$2" label="$3"
+  if [[ ! -f "$file" ]]; then
+    t_fail "$label (missing file: $file)"
+    return 0
+  fi
+  if grep -qF -- "$needle" "$file"; then
+    t_fail "$label (unexpected '$needle' in $file)"
+  else
+    t_pass "$label"
+  fi
+}
+
 # Portable literal substring replacement. Unlike sed -i this works with both
 # GNU and BSD userlands and leaves the original file's permissions intact.
 t_replace_text() {
@@ -97,6 +126,29 @@ t_hash_file() {
   else
     return 1
   fi
+}
+
+# Content- and symlink-aware tree snapshot. Path-only snapshots can miss an
+# in-place content rewrite or a retargeted symlink, so no-write assertions use
+# this helper instead of a bare find | sort.
+t_snapshot_tree() {
+  local root="$1" path rel
+  if [[ ! -d "$root" ]]; then
+    printf 'MISSING %s\n' "$root"
+    return 1
+  fi
+  find "$root" -print 2>/dev/null | LC_ALL=C sort | while IFS= read -r path; do
+    rel="${path#"$root"}"
+    if [[ -L "$path" ]]; then
+      printf 'L %s -> %s\n' "$rel" "$(readlink "$path")"
+    elif [[ -d "$path" ]]; then
+      printf 'D %s\n' "$rel"
+    elif [[ -f "$path" ]]; then
+      printf 'F %s %s\n' "$rel" "$(t_hash_file "$path")"
+    else
+      printf 'O %s\n' "$rel"
+    fi
+  done
 }
 
 t_summary() {

@@ -1,5 +1,5 @@
 ---
-name: Backend API Development
+name: backend-api
 description: Use when designing or changing a backend endpoint, data model, authentication or authorization boundary, business rule, or service integration.
 ---
 

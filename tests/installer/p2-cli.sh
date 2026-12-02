@@ -17,7 +17,11 @@ TARGET="$TMP_BASE/plain-project"
 mkdir -p "$TARGET"
 SPACE_TARGET="$TMP_BASE/project with spaces"
 mkdir -p "$SPACE_TARGET"
-BEFORE="$(find "$TARGET" "$SPACE_TARGET" | sort)"
+snapshot_targets() {
+  t_snapshot_tree "$TARGET"
+  t_snapshot_tree "$SPACE_TARGET"
+}
+BEFORE="$(snapshot_targets)"
 
 t_status 0 "--help exits 0" "$CLI" --help
 t_output_has "Usage: agentic-init" "help prints usage" "$CLI" --help
@@ -86,7 +90,7 @@ t_output_has "profile:   core" "dry-run resolves the default profile" "$CLI" --d
 t_output_has "profile:   full" "profile flag is resolved" "$CLI" --dry-run --full "$SPACE_TARGET"
 t_output_has "profile:   minimal" "--profile name is resolved" "$CLI" --dry-run --profile minimal "$SPACE_TARGET"
 
-AFTER="$(find "$TARGET" "$SPACE_TARGET" | sort)"
+AFTER="$(snapshot_targets)"
 t_eq "$BEFORE" "$AFTER" "inspection and dry-run left no filesystem changes"
 
 t_summary

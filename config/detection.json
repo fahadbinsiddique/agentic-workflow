@@ -13,7 +13,15 @@
     {"rule":"dotnet|.NET|*.csproj:3,*.sln:3,global.json:2|MSBuild solution evidence"},
     {"rule":"jvm|Java / JVM|pom.xml:3,build.gradle:3,build.gradle.kts:3,gradlew:2|Maven and Gradle evidence"},
     {"rule":"infra|Containers / Infrastructure|Dockerfile:2,docker-compose.yml:2,docker-compose.yaml:2,*.tf:2,terraform.tfvars:1|Container and infrastructure evidence"},
-    {"rule":"scripts|Build scripts|Makefile:1,justfile:2,Taskfile.yml:2|Task runner and make evidence"}
+    {"rule":"scripts|Build scripts|Makefile:1,justfile:2,Taskfile.yml:2|Task runner and make evidence"},
+    {"rule":"nextjs|Next.js|next.config.*:3,package.json[next]:1|Next.js framework evidence"},
+    {"rule":"react|React|package.json[react]:3|React UI library evidence"},
+    {"rule":"django|Django|manage.py:2,requirements.txt[django]:2,pyproject.toml[django]:2|Django framework evidence"},
+    {"rule":"drf|Django REST Framework|requirements.txt[djangorestframework]:3,pyproject.toml[djangorestframework]:3|Django REST Framework evidence"},
+    {"rule":"fastapi|FastAPI|requirements.txt[fastapi]:3,pyproject.toml[fastapi]:3|FastAPI framework evidence"},
+    {"rule":"express|Express|package.json[express]:3|Express server evidence"},
+    {"rule":"postgres|PostgreSQL|package.json[pg]:2,requirements.txt[psycopg]:2,pyproject.toml[psycopg]:2,docker-compose.yml[postgres]:2,docker-compose.yaml[postgres]:2|PostgreSQL client/server evidence"},
+    {"rule":"redis|Redis|package.json[redis]:2,requirements.txt[redis]:2,pyproject.toml[redis]:2,docker-compose.yml[redis]:2,docker-compose.yaml[redis]:2|Redis client/server evidence"}
   ],
   "workspace_markers": [
     {"marker":"workspace|Workspace / monorepo marker|pnpm-workspace.yaml:3,lerna.json:3,turbo.json:3,nx.json:3,rush.json:3,go.work:3,Cargo.toml[workspace]:3,package.json[workspaces]:3|Root-level workspace declarations"}

@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT" || exit 1
 # shellcheck source=../test-lib.sh
 source tests/test-lib.sh
-for lib in common validator profiles backup manifest render merge hooks integrations detector installer; do
+for lib in common validator profiles backup manifest render merge hooks integrations detector journal installer; do
   # shellcheck source=/dev/null
   source "lib/$lib.sh"
 done
@@ -17,6 +17,10 @@ CLI="$ROOT/bin/agentic-init"
 TMP_BASE="$(mktemp -d "${TMPDIR:-/tmp}/agentic-init-p5.XXXXXX")" || exit 1
 cleanup() { rm -rf "$TMP_BASE"; }
 trap cleanup EXIT
+# Never pass the real repository to a mutating action, even when a usage error
+# is expected first. AEF-024.
+USAGE_TARGET="$TMP_BASE/profile-usage-target"
+mkdir -p "$USAGE_TARGET"
 
 SRC_MANIFEST="$(ai_load_source_manifest "$ROOT")"
 
@@ -40,7 +44,7 @@ fi
 t_true "profile registry cross-checks the source inventory" \
   ai_validate_profiles "$ROOT" "$SRC_MANIFEST"
 t_output_has "profiles/*.json PASS" "CLI check reports profile validation" "$CLI" --check
-t_status 2 "unknown profile remains a usage error" "$CLI" --profile bogus --dry-run .
+t_status 2 "unknown profile remains a usage error" "$CLI" --profile bogus --dry-run "$USAGE_TARGET"
 
 for larger in core full enterprise; do
   case "$larger" in
@@ -201,6 +205,23 @@ if [[ "$missing_output" == *".agentic/manifest.json"* ]]; then
   t_pass "missing manifest failure names the manifest path"
 else
   t_fail "missing manifest failure names the manifest path"
+fi
+
+# --- Installed validator rejects non-spec skill frontmatter values. ---
+BAD_SKILL_TARGET="$TMP_BASE/bad-skill-name"
+mkdir -p "$BAD_SKILL_TARGET"
+t_status 0 "fixture install for invalid skill name" "$CLI" "$BAD_SKILL_TARGET" --no-hooks >/dev/null
+t_replace_text "$BAD_SKILL_TARGET/.agents/skills/backend-api/SKILL.md" \
+  "name: backend-api" "name: Backend API"
+mkdir -p "$BAD_SKILL_TARGET/scripts"
+cp framework/scripts/validate-docs.sh "$BAD_SKILL_TARGET/scripts/validate-docs.sh"
+bad_skill_output="$(bash "$BAD_SKILL_TARGET/scripts/validate-docs.sh" 2>&1)"
+bad_skill_rc=$?
+t_eq "1" "$bad_skill_rc" "installed validator fails on a Title Case skill name"
+if [[ "$bad_skill_output" == *"skill name must be lowercase kebab-case"* ]]; then
+  t_pass "installed validator names the kebab-case rule"
+else
+  t_fail "installed validator names the kebab-case rule (output: $bad_skill_output)"
 fi
 
 # --- Copied hook installer chains instead of replacing ---------------------

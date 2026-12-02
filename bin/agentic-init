@@ -24,7 +24,7 @@ fi
 # shellcheck source=/dev/null
 source "$AI_ROOT/lib/common.sh" || exit 1
 
-for _ai_lib in validator profiles backup manifest render merge hooks integrations detector installer skills; do
+for _ai_lib in validator profiles backup manifest render merge hooks integrations detector journal installer skills; do
   if [[ ! -r "$AI_ROOT/lib/$_ai_lib.sh" ]]; then
     ai_error "missing library: lib/$_ai_lib.sh"
     exit "$AI_EXIT_ERROR"
@@ -54,6 +54,7 @@ Mutating actions:
   (no action)          Install the selected profile
   --update             Update an existing installation
   --remove             Remove an installation (backups are mandatory)
+  --recover            Recover an interrupted install from its transaction journal
 
 Options:
   --core               Core profile (default)
@@ -163,6 +164,7 @@ while (($#)); do
     --activate-skills) set_action activate-skills; shift ;;
     --update)     set_action update; shift ;;
     --remove)     set_action remove; shift ;;
+    --recover)    set_action recover; shift ;;
     --dry-run)    DRY_RUN=1; shift ;;
     --force)      FORCE=1; shift ;;
     --no-hooks)   HOOKS_ENABLED=0; shift ;;
@@ -224,7 +226,7 @@ done
 # Exactly one action is allowed. Last-one-wins would let "--update --check"
 # report a successful integrity check, which is a misleading success claim.
 if ((ACTION_COUNT > 1)); then
-  ai_error "multiple action flags are not allowed (--check, --status, --detect, --list-integrations, --update, --remove)"
+  ai_error "multiple action flags are not allowed (--check, --status, --detect, --list-integrations, --list-skills, --activate-skills, --update, --remove, --recover)"
   exit "$AI_EXIT_USAGE"
 fi
 
@@ -319,8 +321,20 @@ case "$ACTION" in
 
   status)
     ai_validate_target "$TARGET" || exit "$AI_EXIT_PREFLIGHT"
-    state="$(ai_install_state "$TARGET")"
+    state_rc=0
+    state="$(ai_transaction_state "$TARGET")" || state_rc=$?
+    if [[ "$state_rc" == "$AI_EXIT_VALIDATION" ]]; then
+      ai_error "invalid transaction journal at $TARGET"
+      exit "$AI_EXIT_VALIDATION"
+    fi
+    if [[ "$state_rc" != "0" ]]; then
+      ai_error "cannot determine transaction state at $TARGET"
+      exit "$AI_EXIT_VALIDATION"
+    fi
     case "$state" in
+      interrupted)
+        ai_warn "$TARGET: interrupted transaction detected; run agentic-init --recover $TARGET"
+        ;;
       not-installed)
         ai_log "$TARGET: not installed (no .agentic/manifest.json)"
         ;;
@@ -347,8 +361,25 @@ case "$ACTION" in
     exit "$AI_EXIT_OK"
     ;;
 
+  recover)
+    ai_validate_target "$TARGET" || exit "$AI_EXIT_PREFLIGHT"
+    ai_transaction_recover "$TARGET"
+    rc=$?
+    exit "$rc"
+    ;;
+
   install|update)
     ai_validate_target "$TARGET" || exit "$AI_EXIT_PREFLIGHT"
+    transaction_rc=0
+    ai_transaction_pending "$TARGET" || transaction_rc=$?
+    if [[ "$transaction_rc" == "$AI_EXIT_VALIDATION" ]]; then
+      ai_error "invalid transaction journal at $TARGET; run agentic-init --recover to validate before any mutation"
+      exit "$AI_EXIT_VALIDATION"
+    fi
+    if [[ "$transaction_rc" == "0" ]]; then
+      ai_error "interrupted transaction at $TARGET; run agentic-init --recover before installing"
+      exit "$AI_EXIT_VALIDATION"
+    fi
     state="$(ai_install_state "$TARGET")"
 
     if [[ "$ACTION" == "update" && "$state" != "installed" ]]; then
@@ -383,14 +414,16 @@ case "$ACTION" in
     # Skill declarations are sticky: an update without --skills must not
     # silently drop a prior explicit opt-in. Use --skills to override.
     if [[ -z "$SKILLS_CSV" && "$state" == "installed" ]]; then
-      while IFS= read -r existing_id; do
-        [[ -n "$existing_id" ]] || continue
+      while IFS= read -r existing_record; do
+        [[ -n "$existing_record" ]] || continue
+        existing_id="${existing_record%%|*}"
+        ai_skill_valid "$existing_id" || continue
         if [[ -z "$SKILLS_CSV" ]]; then
-          SKILLS_CSV="$existing_id"
+          SKILLS_CSV="$existing_record"
         else
-          SKILLS_CSV="$SKILLS_CSV,$existing_id"
+          SKILLS_CSV="$SKILLS_CSV,$existing_record"
         fi
-      done < <(ai_manifest_skills "$TARGET" | cut -d'|' -f1)
+      done < <(ai_manifest_skills "$TARGET")
     fi
 
     effective_profile="$PROFILE"
@@ -442,6 +475,16 @@ case "$ACTION" in
 
   remove)
     ai_validate_target "$TARGET" || exit "$AI_EXIT_PREFLIGHT"
+    transaction_rc=0
+    ai_transaction_pending "$TARGET" || transaction_rc=$?
+    if [[ "$transaction_rc" == "$AI_EXIT_VALIDATION" ]]; then
+      ai_error "invalid transaction journal at $TARGET; run agentic-init --recover to validate before any mutation"
+      exit "$AI_EXIT_VALIDATION"
+    fi
+    if [[ "$transaction_rc" == "0" ]]; then
+      ai_error "interrupted transaction at $TARGET; recover it before removal"
+      exit "$AI_EXIT_VALIDATION"
+    fi
     installed_manifest="$(ai_installed_manifest_path "$TARGET")"
     [[ -f "$installed_manifest" ]] || {
       ai_error "cannot remove: no installation manifest at $TARGET"

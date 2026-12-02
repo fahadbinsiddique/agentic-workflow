@@ -1,5 +1,5 @@
 ---
-name: Code Review
+name: code-review
 description: Use when reviewing a branch, diff, or pull request before merge, especially for correctness, regressions, security, tests, architecture, and maintainability.
 ---
 

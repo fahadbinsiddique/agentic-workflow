@@ -1,0 +1,10 @@
+# Ignore all development, testing, and internal documentation/audit files
+.git/
+.github/
+tests/
+docs/archive/
+docs/reviews/
+docs/remediation/
+docs/planning/
+*.tgz
+.DS_Store

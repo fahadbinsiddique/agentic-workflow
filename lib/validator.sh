@@ -55,8 +55,8 @@ ai_validate_framework() {
     config/manifest.json config/integrations.json config/detection.json
     bin/agentic-init
     lib/common.sh lib/validator.sh lib/backup.sh lib/manifest.sh
-    lib/render.sh lib/merge.sh lib/hooks.sh lib/integrations.sh lib/installer.sh
-    lib/detector.sh
+    lib/render.sh lib/merge.sh lib/hooks.sh lib/integrations.sh lib/detector.sh
+    lib/journal.sh lib/installer.sh
     framework/core/AGENTS.md
     framework/docs/AGENT_WORKFLOW.md
     framework/hooks/pre-commit framework/hooks/pre-push

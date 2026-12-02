@@ -17,7 +17,7 @@ cleanup() { rm -rf "$TMP_BASE"; }
 trap cleanup EXIT
 
 snapshot() {
-  find "$1" -print 2>/dev/null | LC_ALL=C sort
+  t_snapshot_tree "$1"
 }
 
 output_has() {

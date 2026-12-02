@@ -15,13 +15,11 @@ cleanup() { rm -rf "$TMP_BASE"; }
 trap cleanup EXIT
 
 file_has() {
-  local needle="$1" file="$2" label="$3"
-  if [[ -f "$file" ]] && grep -qF "$needle" "$file"; then t_pass "$label"; else t_fail "$label"; fi
+  t_file_has "$2" "$1" "$3"
 }
 
 file_lacks() {
-  local needle="$1" file="$2" label="$3"
-  if [[ -f "$file" ]] && grep -qF "$needle" "$file"; then t_fail "$label"; else t_pass "$label"; fi
+  t_file_lacks "$2" "$1" "$3"
 }
 
 hash_of() { ai_hash_file "$1"; }

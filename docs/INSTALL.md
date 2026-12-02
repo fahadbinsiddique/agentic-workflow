@@ -40,7 +40,7 @@ bash bin/agentic-init --list-skills
 bash bin/agentic-init --activate-skills /path/to/project
 ```
 
-Skill declarations are sticky across updates. An `--update` without `--skills` preserves the previously selected skills. Use `--skills` again to change the selection.
+Skill declarations are sticky across updates. An `--update` without `--skills` preserves the previously selected skills. Use `--skills` again to change the selection. The interactive funnel writes each enable/disable choice to `.agentic/SKILLS.md` and the installed manifest immediately; a later `--update` preserves those states.
 
 ## Inspect and change an installation
 
@@ -50,16 +50,17 @@ bash bin/agentic-init --update --dry-run /path/to/project
 bash bin/agentic-init --update /path/to/project
 bash bin/agentic-init --remove --dry-run /path/to/project
 bash bin/agentic-init --remove /path/to/project
+bash bin/agentic-init --recover /path/to/project
 ```
 
-`--update` keeps the recorded profile unless one is given explicitly. Reducing the profile reconciles files owned by the earlier, larger profile. `--remove` deletes recorded owned files, strips managed blocks, restores chained hooks, and retains backups under `.agentic/backups/`.
+`--update` keeps the recorded profile unless one is given explicitly. Reducing the profile reconciles files owned by the earlier, larger profile. `--remove` deletes recorded owned files, strips managed blocks, restores chained hooks, and retains backups under `.agentic/backups/`. `--recover` is only needed after an interrupted install; it uses `.agentic/TRANSACTION` and the atomic manifest digest to roll back an incomplete apply or clear a completed one. Recovery validates every journal path and digest before acting and refuses malformed journals, but an unfamiliar journal should still be inspected manually before recovery.
 
 ## Safety defaults
 
 - Read-only commands (`--check`, `--status`, `--detect`, `--list-integrations`, `--list-skills`) never write to the target.
 - A dry-run prints the exact plan that a real run would apply.
 - Conflicting files stop the operation with exit `5`; `--force` only converts owned-file conflicts into backed-up replacements. Unsafe paths, symlinked path components, and malformed records remain hard conflicts.
-- Every replacement is backed up and hash-verified. A failed apply is rolled back.
+- Every replacement is backed up and hash-verified. A failed apply is rolled back. A SIGKILL during apply leaves a persistent transaction journal; `--status` reports it and `--recover` reverses it without relying on signal traps.
 - Symlinked hooks are skipped, never followed or replaced.
 - Optional external tools are **declaration only**. `--with ID` writes an advisory note; it never downloads, installs, or executes anything.
 
