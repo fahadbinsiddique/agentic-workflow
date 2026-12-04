@@ -8,7 +8,12 @@ cd "$ROOT" || exit 1
 source tests/test-lib.sh
 
 TMP_BASE="$(mktemp -d "${TMPDIR:-/tmp}/agentic-init-runner.XXXXXX")" || exit 1
-cleanup() { rm -rf "$TMP_BASE"; }
+cleanup() {
+  # Restore read/write permission so a deliberately unreadable probe file can
+  # always be removed, then drop the fixture tree.
+  chmod -R u+rwX "$TMP_BASE" 2>/dev/null || true
+  rm -rf "$TMP_BASE"
+}
 trap cleanup EXIT
 
 # Run one assertion helper in a fresh shell so its PASS/FAIL counters do not
@@ -66,6 +71,26 @@ if [[ "$missing_out" == *"missing file"* ]]; then
   t_pass "negative assertion names the missing file"
 else
   t_fail "negative assertion does not name the missing file (output: $missing_out)"
+fi
+
+# --- Unreadable targets must fail for both positive and negative checks. ---
+# grep exits 2 on EACCES, so neither helper may treat "cannot read" as a
+# normal missing/present result. Root bypasses file permissions, so skip there.
+if [[ "$(id -u)" -eq 0 ]]; then
+  printf 'SKIP: unreadable-target assertion check requires a non-root user\n'
+else
+  UNREADABLE="$TMP_BASE/unreadable.txt"
+  printf 'secret-needle\n' > "$UNREADABLE"
+  chmod 000 "$UNREADABLE"
+  for helper in t_file_has t_file_lacks; do
+    unreadable_out="$(run_assertion "$helper" "$UNREADABLE" secret-needle "unreadable $helper target")"
+    if [[ "$unreadable_out" == *"[FAIL]"* && "$unreadable_out" == *"cannot inspect"* ]]; then
+      t_pass "$helper fails closed on an unreadable target"
+    else
+      t_fail "$helper did not fail closed on an unreadable target (output: $unreadable_out)"
+    fi
+  done
+  chmod 644 "$UNREADABLE"
 fi
 
 # --- Snapshot helper detects in-place rewrites and symlink retargeting. ---
@@ -154,6 +179,59 @@ if [[ "$RUN_OUTPUT" == *"Suites discovered: 2"* ]]; then
   t_pass "discovered temp suite count is reported"
 else
   t_fail "discovered temp suite count is wrong (output: $RUN_OUTPUT)"
+fi
+
+# --- A missing tests directory fails closed in run and --list modes. ---
+NO_TESTS="$TMP_BASE/no-tests"
+mkdir -p "$NO_TESTS"
+MISSING_RUN_OUTPUT="$(bash "$ROOT/tests/run-tests.sh" --root "$NO_TESTS" 2>&1)"
+MISSING_RUN_RC=$?
+t_eq "1" "$MISSING_RUN_RC" "missing tests directory is rejected in run mode"
+if [[ "$MISSING_RUN_OUTPUT" == *"missing tests directory"* ]]; then
+  t_pass "missing tests directory diagnostic is clear"
+else
+  t_fail "missing tests directory diagnostic is missing (output: $MISSING_RUN_OUTPUT)"
+fi
+MISSING_LIST_OUTPUT="$(bash "$ROOT/tests/run-tests.sh" --root "$NO_TESTS" --list 2>&1)"
+MISSING_LIST_RC=$?
+t_eq "1" "$MISSING_LIST_RC" "missing tests directory is rejected in --list mode"
+if [[ "$MISSING_LIST_OUTPUT" == *"missing tests directory"* ]]; then
+  t_pass "missing tests directory --list diagnostic is clear"
+else
+  t_fail "missing tests directory --list diagnostic is missing (output: $MISSING_LIST_OUTPUT)"
+fi
+
+# --- Empty discovery fails closed in run and --list modes. ---
+EMPTY_ROOT="$TMP_BASE/empty-root"
+mkdir -p "$EMPTY_ROOT/tests"
+EMPTY_RUN_OUTPUT="$(bash "$ROOT/tests/run-tests.sh" --root "$EMPTY_ROOT" 2>&1)"
+EMPTY_RUN_RC=$?
+t_eq "1" "$EMPTY_RUN_RC" "empty discovery is rejected in run mode"
+if [[ "$EMPTY_RUN_OUTPUT" == *"no test suites discovered"* ]]; then
+  t_pass "empty discovery diagnostic is clear"
+else
+  t_fail "empty discovery diagnostic is missing (output: $EMPTY_RUN_OUTPUT)"
+fi
+EMPTY_LIST_OUTPUT="$(bash "$ROOT/tests/run-tests.sh" --root "$EMPTY_ROOT" --list 2>&1)"
+EMPTY_LIST_RC=$?
+t_eq "1" "$EMPTY_LIST_RC" "empty discovery is rejected in --list mode"
+if [[ "$EMPTY_LIST_OUTPUT" == *"no test suites discovered"* ]]; then
+  t_pass "empty --list discovery diagnostic is clear"
+else
+  t_fail "empty --list discovery diagnostic is missing (output: $EMPTY_LIST_OUTPUT)"
+fi
+
+# --- A failing suite propagates a non-zero exit and a failure count. ---
+FAIL_ROOT="$TMP_BASE/fail-root"
+mkdir -p "$FAIL_ROOT/tests/fail"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$FAIL_ROOT/tests/fail/broken.sh"
+FAIL_OUTPUT="$(bash "$ROOT/tests/run-tests.sh" --root "$FAIL_ROOT" 2>&1)"
+FAIL_RC=$?
+t_eq "1" "$FAIL_RC" "failing suite propagates exit 1"
+if [[ "$FAIL_OUTPUT" == *"Suites failed: 1"* ]]; then
+  t_pass "failing suite is counted in the summary"
+else
+  t_fail "failing suite is not counted in the summary (output: $FAIL_OUTPUT)"
 fi
 
 t_status 2 "run-tests rejects --root without a value" \
