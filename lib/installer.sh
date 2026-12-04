@@ -117,6 +117,14 @@ ai_plan_install() {
     merged="$AI_TEMP/merged.$n"
     ai_materialize "$root/$src" "$render" "$desired" "$root" || return 1
 
+    # A symlinked parent would let apply fail midway or write outside the
+    # target. Reject it during planning as a hard conflict so --dry-run and a
+    # real install/update report the same verdict before any mutation.
+    if ai_parent_path_has_symlink "$target" "$dst"; then
+      ai_plan_add CONFLICT_HARD "$kind" "$dst" "$src" "symlink in destination path"
+      continue
+    fi
+
     if [[ "$kind" == "managed" ]]; then
       ai_block_merge "$desired" "$target/$dst" "$merged" || return 1
       current_or_merged="$merged"
@@ -185,6 +193,16 @@ ai_recorded_path_has_symlink() {
     if [[ "$rest" == */* ]]; then rest="${rest#*/}"; else rest=""; fi
   done
   return 1
+}
+
+# Check only the parent components of a destination. The final component has
+# its own conflict handling so an existing destination symlink keeps its
+# specific reason, while a symlinked directory anywhere above it is rejected.
+ai_parent_path_has_symlink() {
+  local target="$1" relative="$2" parent
+  parent="$(dirname "$relative")"
+  [[ "$parent" == "." ]] && return 1
+  ai_recorded_path_has_symlink "$target" "$parent"
 }
 
 # Reconcile files recorded by an earlier installation that are absent from the
