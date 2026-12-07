@@ -21,7 +21,7 @@ bash bin/agentic-init --dry-run /path/to/existing/project
 bash bin/agentic-init /path/to/existing/project
 ```
 
-`TARGET` must already exist as a readable, writable directory. It defaults to `.`. A target does not need to be empty: existing user content outside managed blocks is preserved, and owned files are backed up before replacement when they match the recorded hash.
+`TARGET` must already exist as a readable, writable directory. It defaults to `.` and can also be supplied with `--target PATH`. A target does not need to be empty: existing user content outside managed blocks is preserved, and owned files are backed up before replacement when they match the recorded hash.
 
 The default profile is `core`. Choose another with `--minimal`, `--full`, `--enterprise`, or `--profile NAME`. See [`PROFILES.md`](PROFILES.md).
 
@@ -33,7 +33,7 @@ Nine skills are installed by default with `core`, `full`, and `enterprise` profi
 # Install only backend-api and debugging skills
 bash bin/agentic-init /path/to/project --skills backend-api,debugging
 
-# List available skills and their activation conditions
+# List available skills and selection usage
 bash bin/agentic-init --list-skills
 
 # Interactive skill activation funnel (requires TTY)
@@ -58,6 +58,7 @@ bash bin/agentic-init --recover /path/to/project
 ## Safety defaults
 
 - Read-only commands (`--check`, `--status`, `--detect`, `--list-integrations`, `--list-skills`) never write to the target.
+- `--activate-skills` validates the target before either path; its non-interactive fallback only lists skills and writes nothing.
 - A dry-run prints the exact plan that a real run would apply.
 - Conflicting files stop the operation with exit `5`; `--force` only converts owned-file conflicts into backed-up replacements. Unsafe paths, symlinked path components, and malformed records remain hard conflicts.
 - Every replacement is backed up and hash-verified. A failed apply is rolled back. A SIGKILL during apply leaves a persistent transaction journal; `--status` reports it and `--recover` reverses it without relying on signal traps.

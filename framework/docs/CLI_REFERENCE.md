@@ -10,9 +10,11 @@ The CLI is Bash-first and has no mandatory Node.js or Python dependency. It read
 agentic-init [TARGET] [OPTIONS]
 ```
 
-`TARGET` defaults to `.`. It must already exist as a readable, writable directory. Flags may appear before or after the target.
+`TARGET` defaults to `.`. It must already exist as a readable, writable directory. `--target PATH` is an equivalent explicit form. Flags may appear before or after the target.
 
-Exactly one action flag is allowed. Combining `--check`, `--status`, `--detect`, `--list-integrations`, `--update`, `--remove`, and `--recover` (or adding an install modifier to an inspection action) is a usage error, regardless of flag order. `--help` and `--version` short-circuit during parsing and ignore flags that follow them; flags before them are still parsed normally.
+Exactly one action flag is allowed. Combining `--check`, `--status`, `--detect`, `--list-integrations`, `--list-skills`, `--activate-skills`, `--update`, `--remove`, and `--recover` (or adding an install modifier to an inspection action or to `--recover`) is a usage error, regardless of flag order. Missing option values, empty or whitespace-only targets, duplicate targets, and unknown flag-like arguments are usage errors before any filesystem action.
+
+`--help` and `--version` short-circuit during parsing and ignore flags that follow them; arguments before them are still parsed, but post-parse checks such as profile resolution do not run.
 
 ## Commands
 
@@ -21,9 +23,11 @@ Exactly one action flag is allowed. Combining `--check`, `--status`, `--detect`,
 | `--help`, `-h` | Print usage and exit `0`. |
 | `--version`, `-V` | Print `agentic-init <version>` and exit `0`. |
 | `--check` | Validate the framework source tree, three JSON registries, all four profile manifests, manifest entries, adapter include targets, and hook sources; exit `0` or `6`. |
-| `--status [TARGET]` | Read `.agentic/manifest.json` and report version, profile, file/hook/integration counts; exit `0` or `4`. |
+| `--status [TARGET]` | Read `.agentic/manifest.json` and report version, profile, and file/hook/integration/skill counts; exit `0` or `4`. |
 | `--detect [TARGET]` | Report read-only ecosystem evidence, confidence levels, and workspace layout; exit `0`, `2`, `4`, or `6`. Never selects a stack or writes to the target. |
 | `--list-integrations` | List optional external skills/tools with runtime, applicability, and manual command; exit `0`. Never installs anything. |
+| `--list-skills` | List available skills and selection usage; exit `0`. |
+| `--activate-skills [TARGET]` | Interactive skill enable/disable/skip funnel. Requires a valid target before either path. Non-interactive fallback lists skills and exits `0` without writing. |
 | `agentic-init TARGET` | Install the selected profile. Exit `0`, `4`, `5`, or `6`. |
 | `--dry-run` | Build and print the full plan without writing. Exit `0`, `5`, or `6`. |
 | `--update` | Refresh an installation. Requires a valid manifest. Uses the recorded profile unless one is given explicitly. Reconciles records that the selected profile no longer owns. |
@@ -34,6 +38,7 @@ Exactly one action flag is allowed. Combining `--check`, `--status`, `--detect`,
 
 | Option | Effect |
 | --- | --- |
+| `--target PATH` | Operate on `PATH`; equivalent to the positional `TARGET`. |
 | `--core` | Core profile (default). |
 | `--minimal` | Minimal profile. |
 | `--full` | Full profile. |
@@ -42,11 +47,14 @@ Exactly one action flag is allowed. Combining `--check`, `--status`, `--detect`,
 | `--dry-run` | Print plan, conflicts, and summary; write nothing. For update/remove this is the same plan that a real run would apply. |
 | `--force` | Back up and replace conflicting owned files and reconcile modified orphans. Managed files are still merged; unsafe, symlinked, or malformed records are hard conflicts that `--force` never bypasses. |
 | `--with ID` | Opt in to an external integration. Repeatable. Records a declaration and an advisory note only. |
+| `--skills ID1,ID2...` | Select specific skills to install. Repeatable; empty IDs and duplicates are usage errors. |
 | `--clear-integrations` | Remove all recorded integration declarations and the advisory note. Cannot be combined with `--with`. |
 | `--no-hooks` | Skip Git hook installation/chaining. On update, existing hook records are carried forward so a later removal can still clean up; hook files are not refreshed. |
 | `--` | Treat all remaining arguments as the target path. |
 
 Integration declarations are sticky: an update without `--with` keeps previously declared IDs. Use `--clear-integrations` to remove them explicitly.
+
+Skill declarations are sticky in the same way. `--list-skills` prints the available skills and selection usage; `--skills` filters the installed set; `--activate-skills` opens the interactive enable/disable/skip funnel on a valid target. The non-interactive fallback only lists skills and never writes. The funnel records `enabled` state in the installed manifest and writes the advisory `.agentic/SKILLS.md`.
 
 ## Exit codes
 
@@ -54,7 +62,7 @@ Integration declarations are sticky: an update without `--with` keeps previously
 | --- | --- | --- |
 | `0` | OK | Command completed successfully. |
 | `1` | ERROR | General error, including a failed apply that was rolled back. |
-| `2` | USAGE | Unknown option, bad profile or integration, conflicting flags, or multiple targets. |
+| `2` | USAGE | Unknown option, bad profile or integration, missing option value, empty/whitespace target, conflicting flags, or multiple targets. |
 | `3` | NOT IMPLEMENTED | Reserved for mutually deferred actions; not used by P6. |
 | `4` | PREFLIGHT | Target path missing, not a directory, not writable, or a required installation state is absent. `--detect` also uses `4` for an invalid target. |
 | `5` | CONFLICT | Unresolved file/hook conflict. No conflicting write is performed. |
