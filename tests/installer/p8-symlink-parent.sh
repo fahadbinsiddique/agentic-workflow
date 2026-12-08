@@ -293,6 +293,45 @@ t_eq "$FINAL_OUTSIDE_HASH" "$(t_hash_file "$FINAL_OUTSIDE")" \
   "a final-file symlink leaves its target bytes unchanged"
 t_false "a final-file symlink creates no state directory" test -e "$FINAL/.agentic"
 
+# --- A symlinked installed SKILL.md is a hard conflict that --force cannot bypass. ---
+SKILL_SYM="$TMP_BASE/skill-symlink"
+SKILL_OUTSIDE="$TMP_BASE/skill-outside.md"
+mkdir -p "$SKILL_SYM/.agents/skills/backend-api"
+printf 'OUTSIDE SKILL\n' > "$SKILL_OUTSIDE"
+ln -s "$SKILL_OUTSIDE" "$SKILL_SYM/.agents/skills/backend-api/SKILL.md"
+SKILL_BEFORE="$(snapshot "$SKILL_SYM")"
+SKILL_OUT_HASH="$(t_hash_file "$SKILL_OUTSIDE")"
+SKILL_DRY="$TMP_BASE/skill-dry.out"
+"$CLI" "$SKILL_SYM" --profile core --dry-run --no-hooks >"$SKILL_DRY" 2>&1
+t_eq "5" "$?" "a symlinked SKILL.md is a hard conflict"
+t_file_has "$SKILL_DRY" "skill destination is a symlink" \
+  "a symlinked SKILL.md keeps its specific reason"
+SKILL_REAL="$TMP_BASE/skill-real.out"
+"$CLI" "$SKILL_SYM" --profile core --force --no-hooks >"$SKILL_REAL" 2>&1
+t_eq "5" "$?" "--force cannot bypass a symlinked SKILL.md"
+t_eq "$SKILL_BEFORE" "$(snapshot "$SKILL_SYM")" \
+  "a symlinked SKILL.md performs zero mutation"
+t_eq "$SKILL_OUT_HASH" "$(t_hash_file "$SKILL_OUTSIDE")" \
+  "a symlinked SKILL.md leaves its target bytes unchanged"
+
+# --- A symlinked skill directory is rejected before planning the file. ---
+SKILL_DIR_SYM="$TMP_BASE/skill-dir-symlink"
+SKILL_DIR_OUT="$TMP_BASE/skill-dir-outside"
+mkdir -p "$SKILL_DIR_SYM/.agents/skills" "$SKILL_DIR_OUT"
+printf 'OUTSIDE SKILL DIR\n' > "$SKILL_DIR_OUT/SKILL.md"
+ln -s "$SKILL_DIR_OUT" "$SKILL_DIR_SYM/.agents/skills/backend-api"
+SKILL_DIR_BEFORE="$(snapshot "$SKILL_DIR_SYM")"
+SKILL_DIR_OUT_BEFORE="$(snapshot "$SKILL_DIR_OUT")"
+SKILL_DIR_RC="$TMP_BASE/skill-dir.out"
+"$CLI" "$SKILL_DIR_SYM" --profile core --force --no-hooks >"$SKILL_DIR_RC" 2>&1
+t_eq "5" "$?" "a symlinked skill directory is a hard conflict"
+t_file_has "$SKILL_DIR_RC" "symlink in destination path" \
+  "a symlinked skill directory reports the parent-symlink reason"
+t_eq "$SKILL_DIR_BEFORE" "$(snapshot "$SKILL_DIR_SYM")" \
+  "a symlinked skill directory leaves the target unchanged"
+t_eq "$SKILL_DIR_OUT_BEFORE" "$(snapshot "$SKILL_DIR_OUT")" \
+  "a symlinked skill directory leaves the outside directory unchanged"
+
 # --- A symlinked .agentic directory still fails closed without mutation. ---
 STATE="$TMP_BASE/state-symlink"
 STATE_OUT="$TMP_BASE/state-outside"

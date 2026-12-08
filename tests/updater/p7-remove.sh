@@ -75,6 +75,27 @@ file_has "graphify" "$REMOVE_BACKUP/.agentic/INTEGRATIONS.md" \
   "integration note is backed up"
 t_false "manifest is removed after successful removal" test -f "$MOD/.agentic/manifest.json"
 
+# --- Uninstall backs up and removes the generated SKILLS.md note (AEF-009). ---
+SKILLS_REMOVE="$TMP_BASE/skills-remove"
+mkdir -p "$SKILLS_REMOVE"
+t_status 0 "skills fixture install" "$CLI" "$SKILLS_REMOVE" --no-hooks \
+  --skills backend-api,debugging
+t_true "skills fixture writes SKILLS.md" test -f "$SKILLS_REMOVE/.agentic/SKILLS.md"
+t_status 0 "removal with skills succeeds" "$CLI" --remove "$SKILLS_REMOVE"
+SKILLS_BACKUP="$(find "$SKILLS_REMOVE/.agentic/backups" -mindepth 1 -maxdepth 1 \
+  -type d -name '*-uninstall' | head -n 1)"
+if [[ -n "$SKILLS_BACKUP" && -f "$SKILLS_BACKUP/.agentic/SKILLS.md" ]]; then
+  t_pass "SKILLS.md is backed up before removal"
+else
+  t_fail "SKILLS.md is backed up before removal"
+fi
+file_has "backend-api" "$SKILLS_BACKUP/.agentic/SKILLS.md" \
+  "SKILLS.md backup preserves skill state"
+t_false "SKILLS.md is removed after successful removal" \
+  test -f "$SKILLS_REMOVE/.agentic/SKILLS.md"
+t_false "manifest is removed from the skills fixture" \
+  test -f "$SKILLS_REMOVE/.agentic/manifest.json"
+
 # --- Unsafe recorded paths are hard conflicts that --force cannot bypass. ---
 UNSAFE="$TMP_BASE/unsafe"
 mkdir -p "$UNSAFE"
@@ -133,7 +154,8 @@ t_true "directory record survives" test -d "$DIR_RECORD/docs/TASKS.md"
 # --- A late state-file deletion failure is rolled back. ---
 ROLLBACK="$TMP_BASE/rollback"
 mkdir -p "$ROLLBACK"
-t_status 0 "rollback fixture install" "$CLI" "$ROLLBACK" --no-hooks --with graphify
+t_status 0 "rollback fixture install" "$CLI" "$ROLLBACK" --no-hooks --with graphify \
+  --skills backend-api
 for lib in common validator profiles backup manifest render merge hooks integrations detector journal installer; do
   # shellcheck source=/dev/null
   source "lib/$lib.sh"
@@ -145,7 +167,7 @@ rm() {
   local arg fail=0
   for arg in "$@"; do
     case "$arg" in
-      *"/.agentic/manifest.json"|*"/.agentic/INTEGRATIONS.md") fail=1 ;;
+      *"/.agentic/manifest.json"|*"/.agentic/INTEGRATIONS.md"|*"/.agentic/SKILLS.md") fail=1 ;;
     esac
   done
   command rm "$@" || return $?
@@ -157,6 +179,7 @@ ai_plan_init
 t_status 1 "injected state deletion failure returns an error" ai_uninstall "$ROLLBACK" 0
 t_true "manifest is restored after a late failure" test -f "$ROLLBACK/.agentic/manifest.json"
 t_true "integration note is restored after a late failure" test -f "$ROLLBACK/.agentic/INTEGRATIONS.md"
+t_true "skills note is restored after a late failure" test -f "$ROLLBACK/.agentic/SKILLS.md"
 t_true "owned file is restored after a late failure" test -f "$ROLLBACK/docs/TASKS.md"
 file_has "agentic-init:begin" "$ROLLBACK/AGENTS.md" "managed block is restored"
 ai_plan_cleanup

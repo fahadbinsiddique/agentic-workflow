@@ -32,7 +32,7 @@ docs/         framework architecture and CLI documentation
 
 - `AGENTS.md` is canonical in every installed project; tool adapters only add wiring and permissions.
 - No existing user file is silently overwritten. Conflicts produce a plan, a backup, and an explicit decision.
-- Every install is recorded in `.agentic/manifest.json` with file hashes, profile, adapters, and version.
+- Every install is recorded in `.agentic/manifest.json` with file hashes, profile, skills, integrations, hooks, and version.
 - Profile manifests are the install-time source of truth; the source inventory is cross-checked by `--check`.
 - Missing facts stay `TBD`; the installer never invents a stack or product requirement.
 - `--force` still backs up; it never bypasses safety checks.

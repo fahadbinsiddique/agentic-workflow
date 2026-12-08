@@ -34,6 +34,7 @@ Exactly one action is allowed. Combining actions, adding an install modifier to 
 | `--force` | Back up and replace conflicting owned files. Never bypasses hard conflicts. |
 | `--with ID` | Record an explicit opt-in for a declaration-only integration; repeatable. |
 | `--skills ID1,ID2...` | Select specific skills to install (comma-separated, repeatable). Empty IDs and duplicates are usage errors. Default: all skills for the profile. |
+| `--detect-depth N` | With `--detect`, scan workspaces up to depth `N` (default `4`). Positive integer only. |
 | `--clear-integrations` | Remove all recorded integration declarations and the advisory note. |
 | `--no-hooks` | Skip hook installation/chaining; existing hook records are carried forward for later removal. |
 | `--` | Treat remaining arguments as the target path, including dash-prefixed relative names. |
@@ -54,7 +55,7 @@ Integration and skill declarations are sticky across updates. Use `--clear-integ
 
 ## Detection
 
-`--detect` reads `config/detection.json` and reports weighted evidence, confidence, workspaces, and generated-directory pruning. Explicit rules cover `node`, `python`, `php`, `go`, `rust`, `ruby`, `dotnet`, `jvm`, `infra`, `scripts`, `nextjs`, `react`, `django`, `drf`, `fastapi`, `express`, `postgres`, and `redis`. It never chooses a profile, installs a runtime, or writes to the target. Missing facts remain `TBD`.
+`--detect` reads `config/detection.json` and reports weighted evidence, confidence, workspaces, and generated-directory pruning. Explicit rules cover `node`, `python`, `php`, `go`, `rust`, `ruby`, `dotnet`, `jvm`, `infra`, `scripts`, `nextjs`, `react`, `django`, `drf`, `fastapi`, `express`, `postgres`, and `redis`. Content hints are matched structurally (JSON keys, TOML tables, dependency lines), not as prose. Symlinked targets are canonicalized before scanning. Workspace confidence uses the strongest rule in that directory rather than a sum, so weak collocated evidence is not overstated. The report prints the scan depth; `--detect-depth N` or `AI_DETECT_MAX_DEPTH` changes it, and the depth line says when deeper workspaces were truncated. It never chooses a profile, installs a runtime, or writes to the target. Missing facts remain `TBD`.
 
 ## Hooks and integrations
 
@@ -68,6 +69,6 @@ Before the first target mutation, an install records a persistent reverse plan i
 
 ## Skills
 
-Nine skills are installed by `core`, `full`, and `enterprise` profiles: `backend-api`, `code-review`, `database-migration`, `debugging`, `feature-development`, `frontend-development`, `project-audit`, `release-check`, `security-audit`. Use `--list-skills` to see the available skills and selection usage. Filter with `--skills backend-api,debugging` to install a subset. Use `--activate-skills` for an interactive funnel that writes `.agentic/SKILLS.md` with contextual external integration suggestions and records each skill's `enabled` state in the installed manifest immediately. A later `--update` preserves those states. Skills are advisory; they do not modify `AGENTS.md`, hooks, or quality gates.
+Nine skills are installed by `core`, `full`, and `enterprise` profiles: `backend-api`, `code-review`, `database-migration`, `debugging`, `feature-development`, `frontend-development`, `project-audit`, `release-check`, `security-audit`. Use `--list-skills` to see the available skills and selection usage. Filter with `--skills backend-api,debugging` to install a subset. Use `--activate-skills` for an interactive enable/disable/skip funnel that records each installed skill's `enabled` state in `.agentic/SKILLS.md` and the installed manifest immediately; a later `--update` preserves those states. The advisory file describes only installed skills and never suggests or installs external tools. Optional external tools use the separate `--with ID` declaration and `.agentic/INTEGRATIONS.md`; the CLI never downloads, installs, executes, or wires them in. Skills are advisory; they do not modify `AGENTS.md`, hooks, or quality gates.
 
 For deeper behavior details, see `framework/docs/CLI_REFERENCE.md` in the checkout; it is installed into targets by the `core`, `full`, and `enterprise` profiles.

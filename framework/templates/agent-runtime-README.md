@@ -7,7 +7,6 @@ This directory contains working artifacts produced while executing the workflow.
 | `plans/` | Implementation plans for non-trivial tasks |
 | `reports/` | Audit, review, QA, security, and verification reports |
 | `sessions/` | Session handoffs and archives |
-| `hooks/` | Git pre-commit and pre-push entry points |
 | `templates/` | Reusable plan, report, and session templates |
 | `quality.conf` | Commands used by `scripts/quality-gate.sh` |
 

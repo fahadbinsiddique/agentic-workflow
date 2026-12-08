@@ -24,7 +24,7 @@ required_dirs=(
   docs/archive .github/workflows
 )
 missing=0
-for dir in "${required_dirs[@]}"; do
+for dir in ${required_dirs[@]+"${required_dirs[@]}"}; do
   [[ -d "$dir" ]] || { fail "missing directory: $dir"; missing=$((missing + 1)); }
 done
 ((missing == 0)) && pass "directories present (${#required_dirs[@]})"
@@ -39,7 +39,7 @@ placeholder_dirs=(
   docs/archive .github/workflows
 )
 placeholder_fail=0
-for dir in "${placeholder_dirs[@]}"; do
+for dir in ${placeholder_dirs[@]+"${placeholder_dirs[@]}"}; do
   [[ -f "$dir/.gitkeep" ]] || {
     fail "missing placeholder: $dir/.gitkeep"
     placeholder_fail=$((placeholder_fail + 1))
@@ -69,7 +69,7 @@ required_files=(
 )
 # The CLAUDE.md adapter intentionally lives under adapters/, not framework/core/.
 missing=0
-for file in "${required_files[@]}"; do
+for file in ${required_files[@]+"${required_files[@]}"}; do
   [[ -s "$file" ]] || { fail "missing or empty file: $file"; missing=$((missing + 1)); }
 done
 ((missing == 0)) && pass "required files present"
@@ -116,8 +116,36 @@ version="$(tr -d '[:space:]' < VERSION)"
 # Full-repo check (excluding history and this script) for project identity,
 # bootstrap task IDs, bootstrap ADRs, and the bootstrap date.
 leak_pattern='(^|[^A-Za-z])(dcuQhub|SETUP-[0-9]{3}|META-[0-9]{3}|FRM-[0-9]{3}|ADR-000[1-4]|2026-11-24)'
-leak="$(grep -R -l -E "$leak_pattern" . --exclude-dir=archive --exclude-dir=.git --exclude='p1-structure.sh' 2>/dev/null || true)"
+leak=""
+while IFS= read -r -d '' file; do
+  grep -q -E "$leak_pattern" "$file" 2>/dev/null && leak="${leak}${file}"$'\n'
+done < <(find . -path './.git' -prune -o -path './docs/archive' -prune \
+  -o -name 'p1-structure.sh' -prune -o -type f -print0 2>/dev/null)
+leak="${leak%$'\n'}"
 [[ -z "$leak" ]] && pass "no bootstrap identity in installation assets" || fail "bootstrap identity leaked: $leak"
+
+# Bash 4-only constructs and unguarded GNU-only utility flags would break the
+# documented portability boundary. Keep production scripts strict.
+portable_pattern='declare[[:space:]]+-A|mapfile|readarray|coproc|\$\{[A-Za-z_][A-Za-z0-9_]*,,|\$\{[A-Za-z_][A-Za-z0-9_]*\^\^|local[[:space:]]+-n'
+gnu_pattern='grep[^|]*--(exclude|include|perl-regexp)|sed[[:space:]]+-i|readlink[[:space:]]+-f|sort[[:space:]]+-V|date[[:space:]]+-d'
+array_pattern='(^|[^+])"\$\{[A-Za-z_][A-Za-z0-9_]*\[@\]\}"'
+portable_fail=0
+while IFS= read -r -d '' file; do
+  if grep -qE "$portable_pattern" "$file" 2>/dev/null; then
+    fail "Bash 4-only construct in $file"
+    portable_fail=$((portable_fail + 1))
+  fi
+  if grep -qE "$gnu_pattern" "$file" 2>/dev/null; then
+    fail "unguarded GNU-only utility flag in $file"
+    portable_fail=$((portable_fail + 1))
+  fi
+  if grep -qE "$array_pattern" "$file" 2>/dev/null; then
+    fail "unguarded empty-array expansion in $file"
+    portable_fail=$((portable_fail + 1))
+  fi
+done < <(find bin lib framework/scripts framework/hooks -type f \
+  \( -name '*.sh' -o -name 'agentic-init' -o -name 'pre-commit' -o -name 'pre-push' \) -print0)
+((portable_fail == 0)) && pass "production scripts avoid Bash 4 and unguarded GNU-only constructs"
 
 syntax_fail=0
 while IFS= read -r -d '' file; do

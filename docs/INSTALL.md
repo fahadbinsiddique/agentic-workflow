@@ -40,7 +40,7 @@ bash bin/agentic-init --list-skills
 bash bin/agentic-init --activate-skills /path/to/project
 ```
 
-Skill declarations are sticky across updates. An `--update` without `--skills` preserves the previously selected skills. Use `--skills` again to change the selection. The interactive funnel writes each enable/disable choice to `.agentic/SKILLS.md` and the installed manifest immediately; a later `--update` preserves those states.
+Skill declarations are sticky across updates. An `--update` without `--skills` preserves the previously selected skills. Use `--skills` again to change the selection. The interactive funnel writes each enable/disable choice to `.agentic/SKILLS.md` and the installed manifest immediately; a later `--update` preserves those states. `.agentic/SKILLS.md` covers installed framework skills only. External tools use the separate `--with` declaration and `.agentic/INTEGRATIONS.md`; they are never installed or executed. If an update moves to a profile that installs no skills, carried skills are dropped; an explicit `--skills` request for a skill the profile does not install is a validation error.
 
 ## Inspect and change an installation
 

@@ -10,11 +10,13 @@ Target-project changes belong to that project's `docs/CHANGELOG.md`, not this fi
 
 - Step 1 npm packaging: `package.json` with `bin.agentic-init`, strict `files` allowlist, and executable `bin/agentic-init` with symlink-safe path resolution.
 - Verified local install flow (`npm pack` + isolated temp install) and symlink-on-PATH invocation of `agentic-init`.
-- Step 2 skill funnel: `--list-skills`, `--skills ID1,ID2...`, `--activate-skills` (interactive with non-interactive fallback), `lib/skills.sh` registry, manifest `skills` array with `enabled` status, `.agentic/SKILLS.md` advisory doc with contextual external integration suggestions.
+- Step 2 skill funnel: `--list-skills`, `--skills ID1,ID2...`, `--activate-skills` (interactive with non-interactive fallback), `lib/skills.sh` registry, manifest `skills` array with `enabled` status, and the advisory `.agentic/SKILLS.md` document. It records installed skill state only; external tools stay behind a separate `--with` declaration.
 - Nine skills tracked in manifest: `backend-api`, `code-review`, `database-migration`, `debugging`, `feature-development`, `frontend-development`, `project-audit`, `release-check`, `security-audit`.
 
 ### Changed
 
+- P2-02 through P2-08: symlink-parent conflicts are now identical in dry-run and apply; skill IDs are validated against the installed catalog; detection matches content structurally, canonicalizes symlinked roots, uses strongest-rule workspace confidence, and exposes `--detect-depth`; the installed `detect-stack.sh` is a thin `agentic-init --detect` wrapper; hook docs use the resolved Git hook path; profile `adapters` metadata is validated; scripts avoid Bash 4-only constructs and guard empty-array expansion.
+- `.agentic/SKILLS.md` records only installed skill state and points external integrations at `--with`/`.agentic/INTEGRATIONS.md`; removal backs it up and removes it.
 - Documentation aligned for npm-based local installation and temp-project smoke testing.
 - `docs/CLI.md` and `docs/INSTALL.md` updated with skill selection examples.
 - Installer and manifest libraries updated for skill-aware install/update/remove.

@@ -46,6 +46,7 @@ Inspection:
   --check              Validate the framework source tree and manifests
   --status             Report the installation state of TARGET
   --detect             Report read-only stack/workspace evidence with confidence
+  --detect-depth N     Limit workspace scan depth for --detect (default 4)
   --list-integrations  List optional external skills/tools (declaration only)
   --list-skills        List available skills and selection usage
   --activate-skills    Interactive skill selection funnel (enables/disables)
@@ -168,7 +169,7 @@ parse_skills_value() {
   fi
   IFS=',' read -r -a ids <<< "$csv"
   IFS="$old_ifs"
-  for id in "${ids[@]}"; do
+  for id in ${ids[@]+"${ids[@]}"}; do
     id="$(trim_whitespace "$id")"
     if [[ -z "$id" ]]; then
       ai_error "--skills contains an empty skill id"
@@ -191,6 +192,8 @@ HOOKS_ENABLED=1
 INTEGRATIONS_CSV=""
 CLEAR_INTEGRATIONS=0
 SKILLS_CSV=""
+SKILLS_EXPLICIT=0
+DETECT_DEPTH=""
 
 add_integration() {
   local id="$1"
@@ -248,6 +251,15 @@ while (($#)); do
     --check)      set_action check; shift ;;
     --status)     set_action status; shift ;;
     --detect)     set_action detect; shift ;;
+    --detect-depth)
+      require_value "$1" "${2-}" "a positive integer"
+      if [[ ! "$2" =~ ^[1-9][0-9]*$ ]]; then
+        ai_error "--detect-depth requires a positive integer"
+        exit "$AI_EXIT_USAGE"
+      fi
+      DETECT_DEPTH="$2"
+      shift 2
+      ;;
     --list-integrations) set_action integrations; shift ;;
     --list-skills)     set_action skills; shift ;;
     --activate-skills) set_action activate-skills; shift ;;
@@ -271,6 +283,7 @@ while (($#)); do
     --skills)
       require_value "$1" "${2-}" "a comma-separated list of skill ids"
       parse_skills_value "$2"
+      SKILLS_EXPLICIT=1
       shift 2
       ;;
     --core)       PROFILE="core"; PROFILE_FLAG="--core"; PROFILE_EXPLICIT=1; shift ;;
@@ -311,6 +324,11 @@ fi
 
 if [[ -z "$ACTION" ]]; then
   ACTION="install"
+fi
+
+if [[ -n "$DETECT_DEPTH" && "$ACTION" != "detect" ]]; then
+  ai_error "--detect-depth is only valid with --detect"
+  exit "$AI_EXIT_USAGE"
 fi
 
 inspection_action=0
@@ -455,6 +473,7 @@ case "$ACTION" in
 
   detect)
     ai_validate_target "$TARGET" || exit "$AI_EXIT_PREFLIGHT"
+    [[ -n "$DETECT_DEPTH" ]] && AI_DETECT_MAX_DEPTH="$DETECT_DEPTH"
     ai_detection_report "$AI_ROOT" "$TARGET" || exit "$AI_EXIT_VALIDATION"
     exit "$AI_EXIT_OK"
     ;;
@@ -528,6 +547,27 @@ case "$ACTION" in
     if [[ "$ACTION" == "update" && "$PROFILE_EXPLICIT" == "0" ]]; then
       recorded="$(ai_manifest_field "$TARGET" profile)"
       [[ -n "$recorded" ]] && effective_profile="$recorded"
+    fi
+
+    # Carried skill declarations follow the effective profile. A downgrade to a
+    # profile without skills drops them instead of failing; an explicit
+    # --skills request for an unavailable skill is still a validation error.
+    if [[ "$ACTION" == "update" && "$SKILLS_EXPLICIT" == "0" && -n "$SKILLS_CSV" ]]; then
+      available_skills=","
+      while IFS='|' read -r _skill_src _skill_dst _skill_kind _skill_render; do
+        [[ "$_skill_dst" == .agents/skills/*/SKILL.md ]] || continue
+        _skill_id="${_skill_dst#.agents/skills/}"
+        _skill_id="${_skill_id%%/*}"
+        available_skills="${available_skills}${_skill_id},"
+      done < <(ai_manifest_entries "$plan_manifest" "$effective_profile")
+      filtered_skills=""
+      while IFS= read -r _skill_record; do
+        [[ -n "$_skill_record" ]] || continue
+        _skill_id="${_skill_record%%|*}"
+        [[ "$available_skills" == *",$_skill_id,"* ]] || continue
+        filtered_skills="${filtered_skills:+$filtered_skills,}$_skill_record"
+      done < <(ai_skill_csv_records "$SKILLS_CSV")
+      SKILLS_CSV="$filtered_skills"
     fi
     install_date="$(date -u +%Y-%m-%d 2>/dev/null || printf 'TBD')"
     if [[ "$state" == "installed" ]]; then

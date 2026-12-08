@@ -16,6 +16,8 @@ source lib/profiles.sh
 source lib/backup.sh
 # shellcheck source=../../lib/manifest.sh
 source lib/manifest.sh
+# shellcheck source=../../lib/skills.sh
+source lib/skills.sh
 # shellcheck source=../../lib/render.sh
 source lib/render.sh
 # shellcheck source=../../lib/merge.sh
@@ -187,5 +189,77 @@ fi
 
 t_eq "$BK_TARGET/.agentic/manifest.json" "$(ai_manifest_path "$BK_TARGET")" "ai_manifest_path"
 t_eq "$BK_TARGET/.agentic/backups" "$(ai_backup_root "$BK_TARGET")" "ai_backup_root"
+
+# --- Skill catalog validation fails closed on unsafe or malformed sources. ---
+SKILL_FIX="$TMP_BASE/skill-source"
+mkdir -p "$SKILL_FIX/framework"
+cp -R "$ROOT/framework/skills" "$SKILL_FIX/framework/skills"
+t_true "canonical skill tree validates" ai_validate_skills "$SKILL_FIX"
+
+mkdir -p "$SKILL_FIX/framework/skills/rogue"
+printf '%s\n' '---' 'name: rogue' 'description: not in the catalog' '---' \
+  > "$SKILL_FIX/framework/skills/rogue/SKILL.md"
+if ai_validate_skills "$SKILL_FIX" >/dev/null 2>&1; then
+  t_fail "unknown skill directory is rejected"
+else
+  t_pass "unknown skill directory is rejected"
+fi
+rm -rf "$SKILL_FIX/framework/skills/rogue"
+
+mv "$SKILL_FIX/framework/skills/backend-api" "$TMP_BASE/backend-api-real"
+ln -s "$TMP_BASE/backend-api-real" "$SKILL_FIX/framework/skills/backend-api"
+if ai_validate_skills "$SKILL_FIX" >/dev/null 2>&1; then
+  t_fail "symlinked skill directory is rejected"
+else
+  t_pass "symlinked skill directory is rejected"
+fi
+rm -f "$SKILL_FIX/framework/skills/backend-api"
+mv "$TMP_BASE/backend-api-real" "$SKILL_FIX/framework/skills/backend-api"
+
+mv "$SKILL_FIX/framework/skills/backend-api/SKILL.md" "$TMP_BASE/backend-api-SKILL.md"
+ln -s /etc/hostname "$SKILL_FIX/framework/skills/backend-api/SKILL.md"
+if ai_validate_skills "$SKILL_FIX" >/dev/null 2>&1; then
+  t_fail "symlinked SKILL.md is rejected"
+else
+  t_pass "symlinked SKILL.md is rejected"
+fi
+rm -f "$SKILL_FIX/framework/skills/backend-api/SKILL.md"
+mv "$TMP_BASE/backend-api-SKILL.md" "$SKILL_FIX/framework/skills/backend-api/SKILL.md"
+
+sed 's/^name: backend-api$/name: not-backend-api/' \
+  "$SKILL_FIX/framework/skills/backend-api/SKILL.md" \
+  > "$TMP_BASE/skill-meta.md"
+mv "$TMP_BASE/skill-meta.md" "$SKILL_FIX/framework/skills/backend-api/SKILL.md"
+if ai_validate_skills "$SKILL_FIX" >/dev/null 2>&1; then
+  t_fail "mismatched skill metadata is rejected"
+else
+  t_pass "mismatched skill metadata is rejected"
+fi
+
+SKILL_MANIFEST="$TMP_BASE/skill-manifest.json"
+printf '%s\n' '{"schema":"1","entries":[' \
+  '{"entry":"framework/skills/backend-api/SKILL.md|.agents/skills/backend-api/../../escape/SKILL.md|owned|core|raw"}' \
+  ']}' > "$SKILL_MANIFEST"
+if ai_validate_skill_entries "$ROOT" "$SKILL_MANIFEST" >/dev/null 2>&1; then
+  t_fail "traversing skill destination is rejected"
+else
+  t_pass "traversing skill destination is rejected"
+fi
+printf '%s\n' '{"schema":"1","entries":[' \
+  '{"entry":"framework/skills/backend-api/SKILL.md|.agents/skills/unknown-skill/SKILL.md|owned|core|raw"}' \
+  ']}' > "$SKILL_MANIFEST"
+if ai_validate_skill_entries "$ROOT" "$SKILL_MANIFEST" >/dev/null 2>&1; then
+  t_fail "unknown skill destination is rejected"
+else
+  t_pass "unknown skill destination is rejected"
+fi
+printf '%s\n' '{"schema":"1","entries":[' \
+  '{"entry":"framework/agents/architect.md|.agents/skills/backend-api/SKILL.md|owned|core|raw"}' \
+  ']}' > "$SKILL_MANIFEST"
+if ai_validate_skill_entries "$ROOT" "$SKILL_MANIFEST" >/dev/null 2>&1; then
+  t_fail "mismatched skill source is rejected"
+else
+  t_pass "mismatched skill source is rejected"
+fi
 
 t_summary

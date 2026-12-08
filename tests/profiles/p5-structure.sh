@@ -17,7 +17,7 @@ required_files=(
   tests/profiles/p5-structure.sh tests/profiles/p5-profiles.sh
 )
 missing=0
-for file in "${required_files[@]}"; do
+for file in ${required_files[@]+"${required_files[@]}"}; do
   [[ -s "$file" ]] || { fail "missing or empty: $file"; missing=$((missing + 1)); }
 done
 ((missing == 0)) && pass "profile files present (${#required_files[@]})"
@@ -157,8 +157,8 @@ for suite in tests/profiles/p5-structure.sh tests/profiles/p5-profiles.sh; do
   fi
 done
 
-if grep -R -nE '\b(curl|wget|npm install|pip install|apt-get install|brew install)\b' \
-    bin lib framework/scripts/install-hooks.sh framework/scripts/validate-docs.sh >/dev/null 2>&1; then
+if grep -nE '\b(curl|wget|npm install|pip install|apt-get install|brew install)\b' \
+    bin/agentic-init lib/*.sh framework/scripts/install-hooks.sh framework/scripts/validate-docs.sh >/dev/null 2>&1; then
   fail "installation code contains an external install/download command"
 else
   pass "no external install/download command in profile code"

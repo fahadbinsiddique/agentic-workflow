@@ -44,7 +44,7 @@ count_md() {
 
 # --- Portable bodies and thin adapters --------------------------------------
 body_fail=0
-for role in "${ROLES[@]}"; do
+for role in ${ROLES[@]+"${ROLES[@]}"}; do
   body="framework/agents/$role.md"
   [[ -s "$body" ]] || { t_fail "missing portable body: $role"; body_fail=$((body_fail + 1)); continue; }
   grep -qF 'AGENTS.md' "$body" || { t_fail "body does not reference canonical rules: $role"; body_fail=$((body_fail + 1)); }
@@ -59,7 +59,7 @@ done
 for tool in opencode claude-code kilo-code; do
   dir="adapters/$tool/agents"
   t_eq "8" "$(count_md "$dir")" "$tool adapter count"
-  for role in "${ROLES[@]}"; do
+  for role in ${ROLES[@]+"${ROLES[@]}"}; do
     adapter="$dir/$role.md"
     [[ -s "$adapter" ]] || { t_fail "missing $tool adapter: $role"; continue; }
     [[ "$(head -n 1 "$adapter")" == "---" ]] || t_fail "$tool adapter lacks frontmatter: $role"
@@ -72,7 +72,7 @@ for tool in opencode claude-code kilo-code; do
 done
 
 claude_fail=0
-for role in "${ROLES[@]}"; do
+for role in ${ROLES[@]+"${ROLES[@]}"}; do
   file="adapters/claude-code/agents/$role.md"
   for field in 'name: ' 'description: ' 'tools: ' 'disallowedTools: ' 'permissionMode: plan'; do
     if ! head -n 12 "$file" | grep -qF "$field"; then
@@ -88,7 +88,7 @@ done
 ((claude_fail == 0)) && t_pass "Claude Code adapters use verified frontmatter"
 
 kilo_fail=0
-for role in "${ROLES[@]}"; do
+for role in ${ROLES[@]+"${ROLES[@]}"}; do
   file="adapters/kilo-code/agents/$role.md"
   for field in 'description: ' 'mode: subagent' 'permission:' '"*": deny'; do
     if ! head -n 40 "$file" | grep -qF "$field"; then
@@ -199,7 +199,7 @@ for tool_dir in .opencode/agents .claude/agents .kilo/agents; do
 done
 generated_fail=0
 for tool_dir in .opencode/agents .claude/agents .kilo/agents; do
-  for role in "${ROLES[@]}"; do
+  for role in ${ROLES[@]+"${ROLES[@]}"}; do
     file="$FULL/$tool_dir/$role.md"
     if ! grep -qF 'You are' "$file" || grep -q 'agentic-init:include' "$file"; then
       t_fail "generated adapter has no expanded body: $tool_dir/$role"
@@ -243,5 +243,66 @@ for tool_dir in .claude/agents .kilo/agents .opencode/agents; do
     || t_fail "core install unexpectedly created $tool_dir"
 done
 t_eq "8" "$(count_md "$CORE/framework/agents")" "core install keeps portable bodies"
+
+# --- Installed detector is a thin wrapper over agentic-init (AEF-012) -------
+WRAPPER="$CORE/scripts/detect-stack.sh"
+if grep -qF -- '--detect' "$WRAPPER" && grep -qF 'agentic-init' "$WRAPPER"; then
+  t_pass "installed detect-stack.sh delegates to agentic-init --detect"
+else
+  t_fail "installed detect-stack.sh does not delegate to agentic-init --detect"
+fi
+if grep -Eq 'package\.json|pyproject\.toml|Cargo\.toml|go\.mod|composer\.json' "$WRAPPER"; then
+  t_fail "installed detect-stack.sh still hardcodes stack signals"
+else
+  t_pass "installed detect-stack.sh contains no hardcoded stack signals"
+fi
+
+printf '{"name":"wrapper-demo"}\n' > "$CORE/package.json"
+printf 'FROM alpine\n' > "$CORE/Dockerfile"
+wrapper_output="$(AGENTIC_INIT="$CLI" "$WRAPPER" 2>&1)"
+wrapper_rc=$?
+cli_output="$("$CLI" --detect "$CORE" 2>&1)"
+t_eq "0" "$wrapper_rc" "wrapper succeeds when agentic-init is available"
+t_eq "$cli_output" "$wrapper_output" "wrapper and CLI report identical detection results"
+
+t_status 127 "wrapper fails clearly when agentic-init is absent" \
+  env AGENTIC_INIT="$TMP_BASE/no-such-agentic-init" "$WRAPPER"
+missing_output="$(env AGENTIC_INIT="$TMP_BASE/no-such-agentic-init" "$WRAPPER" 2>&1)"
+if [[ "$missing_output" == *"not on PATH"* ]]; then
+  t_pass "wrapper names the missing CLI"
+else
+  t_fail "wrapper names the missing CLI (output: $missing_output)"
+fi
+if [[ "$missing_output" == *"no detection rules of its own"* ]]; then
+  t_pass "wrapper fallback disclaims divergent detection rules"
+else
+  t_fail "wrapper fallback disclaims divergent detection rules"
+fi
+
+# --- Hook documentation points at the real Git hook directory (AEF-014) -----
+for file in adapters/claude-code/CLAUDE.md framework/docs/AGENT_WORKFLOW.md \
+            framework/templates/agent-runtime-README.md; do
+  if [[ ! -f "$file" ]]; then
+    t_fail "hook-path documentation missing: $file"
+  elif grep -qF '.agent/hooks' "$file"; then
+    t_fail "stale .agent/hooks reference remains: $file"
+  else
+    t_pass "no stale .agent/hooks reference: $file"
+  fi
+done
+for file in "$FULL/docs/AGENT_WORKFLOW.md" "$FULL/.agent/templates/agent-runtime-README.md"; do
+  if [[ ! -f "$file" ]]; then
+    t_fail "installed documentation missing: $file"
+  elif grep -qF '.agent/hooks' "$file"; then
+    t_fail "installed documentation still points at .agent/hooks: $file"
+  else
+    t_pass "installed documentation uses the Git hook path: $file"
+  fi
+done
+if grep -qF 'rev-parse --git-path hooks' "$FULL/docs/AGENT_WORKFLOW.md"; then
+  t_pass "installed workflow documents the resolved Git hook directory"
+else
+  t_fail "installed workflow does not document the resolved Git hook directory"
+fi
 
 t_summary

@@ -48,13 +48,14 @@ Exactly one action flag is allowed. Combining `--check`, `--status`, `--detect`,
 | `--force` | Back up and replace conflicting owned files and reconcile modified orphans. Managed files are still merged; unsafe, symlinked, or malformed records are hard conflicts that `--force` never bypasses. |
 | `--with ID` | Opt in to an external integration. Repeatable. Records a declaration and an advisory note only. |
 | `--skills ID1,ID2...` | Select specific skills to install. Repeatable; empty IDs and duplicates are usage errors. |
+| `--detect-depth N` | With `--detect`, scan workspaces up to depth `N` (default `4`). A positive integer; any other action rejects it as a usage error. |
 | `--clear-integrations` | Remove all recorded integration declarations and the advisory note. Cannot be combined with `--with`. |
 | `--no-hooks` | Skip Git hook installation/chaining. On update, existing hook records are carried forward so a later removal can still clean up; hook files are not refreshed. |
 | `--` | Treat all remaining arguments as the target path. |
 
 Integration declarations are sticky: an update without `--with` keeps previously declared IDs. Use `--clear-integrations` to remove them explicitly.
 
-Skill declarations are sticky in the same way. `--list-skills` prints the available skills and selection usage; `--skills` filters the installed set; `--activate-skills` opens the interactive enable/disable/skip funnel on a valid target. The non-interactive fallback only lists skills and never writes. The funnel records `enabled` state in the installed manifest and writes the advisory `.agentic/SKILLS.md`.
+Skill declarations are sticky in the same way. `--list-skills` prints the available skills and selection usage; `--skills` filters the installed set; `--activate-skills` opens the interactive enable/disable/skip funnel on a valid target. The non-interactive fallback only lists skills and never writes. The funnel records `enabled` state in the installed manifest and writes the advisory `.agentic/SKILLS.md`; it never suggests or installs external tools. External integrations are a separate `--with` declaration written to `.agentic/INTEGRATIONS.md`. A profile downgrade drops carried skills that the new profile does not install; an explicit `--skills` request for such a skill is a validation error.
 
 ## Exit codes
 
@@ -82,11 +83,13 @@ The manifest is committed by a same-filesystem rename after its digest is writte
 
 - Ecosystem rules match basename globs such as `package.json`, `pyproject.toml`, `*.csproj`, and `Dockerfile`. Explicit stack IDs include `node`, `python`, `php`, `go`, `rust`, `ruby`, `dotnet`, `jvm`, `infra`, `scripts`, `nextjs`, `react`, `django`, `drf`, `fastapi`, `express`, `postgres`, and `redis`.
 - A signal may carry a weight (`:3` for a strong file, default `1`). Aggregate scores map to `high` (`>= 3`), `medium` (`>= 2`), `low` (`>= 1`), or `unknown` (`0`).
-- Content hints use `file[word]`, for example `package.json[workspaces]` and `Cargo.toml[workspace]`. The word check is a literal substring test and is evidence only.
-- Root-level markers such as `pnpm-workspace.yaml`, `turbo.json`, `go.work`, `Cargo.toml[workspace]`, and `package.json[workspaces]` identify a monorepo. Nested directories with their own evidence are reported as workspaces; nested children of a reported workspace are not double-counted.
+- Content hints use `file[word]`, for example `package.json[workspaces]` and `Cargo.toml[workspace]`. Matching is structural: JSON keys, TOML tables, and dependency lines. Prose that merely contains the word is not evidence.
+- Workspace confidence is the strongest rule score in that directory, not a sum. Collocated weak evidence stays at its true confidence.
+- Symlinked files and directories are not followed. An accepted symlinked target root is canonicalized with `cd -P`, so the report prints the real path and uses identical evidence paths.
+- A root-level marker such as `pnpm-workspace.yaml`, `turbo.json`, `go.work`, `Cargo.toml[workspace]`, or `package.json[workspaces]` identifies a monorepo. Nested directories with their own evidence are reported as workspaces; nested children of a reported workspace are not double-counted.
 - Two nested roots without a root marker are reported as a medium-confidence monorepo. One root without a marker is a single project.
-- Symlinked files and directories are not followed. `.git`, `node_modules`, `.agentic`, `vendor`, build output, virtual environments, and other generated directories are pruned.
-- Scan depth defaults to `4` and can be raised only through the explicit `AI_DETECT_MAX_DEPTH` environment variable.
+- `.git`, `node_modules`, `.agentic`, `vendor`, build output, virtual environments, and other generated directories are pruned.
+- Scan depth defaults to `4`. `--detect-depth N` or `AI_DETECT_MAX_DEPTH` changes it. The report always prints the depth and marks the scan as truncated when non-ignored directories exist just below the limit.
 - Display paths encode `|` as `%7C` and `,` as `%2C` so the internal pipe/comma record format cannot be broken by unusual filenames.
 - `config/detection.json` must contain at least one rule and one workspace marker; `--check` exits `6` if either set is empty.
 
@@ -97,18 +100,25 @@ Detection output is advisory. Installation profiles are explicit manifests; dete
 Profiles are declared in `profiles/{minimal,core,full,enterprise}.json`. `core` is the default. Each schema-1 manifest records `id`, `label`, `description`, `adapters`, and an `entries` array of `src|dst|kind|render` records.
 
 - Profile manifests are authoritative for install selection. `ai_manifest_entries` reads the selected profile, not a hard-coded profile table.
+- Each manifest's `adapters` array is validated against its entries: it must list exactly the `adapters/<tool>/` source trees present, and may be empty only when the profile installs no adapters.
 - `config/manifest.json` remains the complete file inventory. `--check` cross-checks both directions: every inventoried entry assigned to a profile is present, and no profile entry is unassigned or inconsistent.
 - Profiles are cumulative: `minimal ⊂ core ⊂ full ⊂ enterprise`. A later profile must contain every destination from the preceding one.
 - Flags (`--minimal`, `--core`, `--full`, `--enterprise`) and `--profile NAME` resolve through the registry. Unknown or empty manifests are validation/usage failures.
 - `framework/scripts/validate-docs.sh` reads `.agentic/manifest.json` in the installed target, so it validates exactly the installed file set instead of assuming the bootstrap layout.
 - `framework/scripts/install-hooks.sh` embeds the hook bodies and uses the same managed chaining contract as the installer; symlinks are skipped and existing hooks are preserved.
 
+## Skills
+
+`core`, `full`, and `enterprise` install nine advisory skills under `.agents/skills/<id>/SKILL.md`. `--list-skills` prints the canonical IDs and selection usage; `--skills ID1,ID2...` installs a subset. A selected ID that the chosen profile does not install is a validation error (`6`), never a phantom manifest entry.
+
+`--activate-skills` opens an enable/disable/skip funnel for skills that are both recorded in the installed manifest and present as regular, non-symlinked `SKILL.md` files. It writes `.agentic/SKILLS.md` and updates each `enabled` state in the installed manifest immediately. The advisory file describes installed skills only; external tools are never suggested, downloaded, installed, executed, or wired by the skill path. Use `--with ID` and `.agentic/INTEGRATIONS.md` for declaration-only external integrations. Removal backs up and removes `.agentic/SKILLS.md`.
+
 ## Tool adapters
 
 Portable agent bodies live in `framework/agents/`. Tool-specific frontmatter lives in `adapters/{opencode,claude-code,kilo-code}/agents/`. Each adapter contains a single marker of the form `<!-- agentic-init:include framework/agents/<role>.md -->`; the installer replaces that line with the portable body at install time.
 
 - Eight roles are available: `architect`, `backend-engineer`, `devops-engineer`, `frontend-engineer`, `qa-engineer`, `researcher`, `reviewer`, and `security-auditor`.
-- `full` and `enterprise` install adapters to `.opencode/agents/`, `.claude/agents/`, and `.kilo/agents/`. `core` and `minimal` keep their previous file sets; only the additional portable bodies are added to `core`.
+- `full` and `enterprise` install adapters to `.opencode/agents/`, `.claude/agents/`, and `.kilo/agents/`. `core` installs the eight canonical bodies under `framework/agents/` but no tool adapters; `minimal` installs neither. The canonical bodies and expanded adapter bodies are intentionally the same content: adapters add only tool frontmatter and a source include marker that `--check` and the copied validator keep aligned.
 - Include targets must be safe relative paths under the framework source root, existing regular non-symlink files with no symlink in any path component, and must not contain another include marker. Nested includes are rejected rather than expanded.
 - `--check` validates every adapter include target before installation. A missing, unsafe, symlinked, or nested target exits `6`.
 - The copied `scripts/validate-docs.sh` checks installed Claude Code and Kilo Code frontmatter and rejects unresolved include markers in any installed Markdown file.
@@ -130,14 +140,15 @@ Portable agent bodies live in `framework/agents/`. Tool-specific frontmatter liv
 - Orphan actions appear as `ORPHAN_REMOVE` and `ORPHAN_STRIP` in the plan and summary. A modified `owned` orphan is a soft conflict that `--force` may back up and replace; modified `managed` orphans are stripped without a hash gate because the strip preserves user content outside the markers.
 - Every component of a recorded path is checked, not only the final file. Symlinked parents, symlinked records, directory records, and unsafe paths are `CONFLICT_HARD` and abort even with `--force`.
 - Removing an installation builds one read-only plan used by both `--remove --dry-run` and `--remove`. Dry-run reports `REMOVE_FILE`, `STRIP_FILE`, hook actions, and conflicts, then exits `0` or `5` without touching the target.
-- Removal backs up `.agentic/manifest.json` and `.agentic/INTEGRATIONS.md` alongside recorded files and hooks. If a late write fails, rollback restores all of them.
+- Removal backs up `.agentic/manifest.json`, `.agentic/INTEGRATIONS.md`, and `.agentic/SKILLS.md` alongside recorded files and hooks. If a late write fails, rollback restores all of them.
+- A target that retains only `.agentic/backups/` after a successful removal is reported as `not-installed`, not as an unknown installation state.
 - Symlinked hooks are skipped, not followed or replaced, during both install and removal; they remain user-owned.
 
 ## Backup and rollback
 
 - Before each replacement, the original file is copied to `.agentic/backups/<timestamp>-<pid>/<relative-path>` and verified by SHA-256.
 - If any write, hook step, advisory document update, or manifest write fails, all recorded writes are reversed: backups restored, created files/directories removed, hooks restored, and a non-pre-existing manifest deleted. Copies in the newly created backup directory are removed after restoration; pre-existing backup histories are kept.
-- Removal performs a full conflict preflight before any write, backs up every recorded file, hook, and state file (`.agentic/manifest.json`, `.agentic/INTEGRATIONS.md`), then removes owned files and strips managed blocks. Backups are retained after a successful removal and are used to restore state if a late write fails.
+- Removal performs a full conflict preflight before any write, backs up every recorded file, hook, and state file (`.agentic/manifest.json`, `.agentic/INTEGRATIONS.md`, `.agentic/SKILLS.md`), then removes owned files and strips managed blocks. Backups are retained after a successful removal and are used to restore state if a late write fails.
 
 ## Idempotency
 

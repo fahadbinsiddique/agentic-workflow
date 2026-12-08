@@ -17,7 +17,7 @@ required=(
   framework/docs/CLI_REFERENCE.md
 )
 missing=0
-for file in "${required[@]}"; do
+for file in ${required[@]+"${required[@]}"}; do
   if [[ ! -s "$file" ]]; then
     t_fail "missing or empty: $file"
     missing=$((missing + 1))

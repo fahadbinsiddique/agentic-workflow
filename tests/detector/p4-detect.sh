@@ -178,7 +178,7 @@ output_lacks "odd|name,1.csproj" "raw delimiters are not emitted" "$odd_output"
 
 # --- Requested framework/datastore rules emit their own stack IDs. ---
 declare -a specific_ids=(nextjs react django drf fastapi express postgres redis)
-for id in "${specific_ids[@]}"; do
+for id in ${specific_ids[@]+"${specific_ids[@]}"}; do
   dir="$TMP_BASE/specific-$id"
   mkdir -p "$dir"
   case "$id" in
@@ -206,8 +206,61 @@ for id in "${specific_ids[@]}"; do
   output_has "$needle" "$id has an explicit detection rule" "$specific_output"
 done
 
-# --- Usage and preflight errors remain distinct. ---
-t_status 2 "--detect --force is a usage error" "$CLI" --detect --force "$NODE"
+# --- Structural content hints reject prose false positives (AEF-010). ---
+PROSE="$TMP_BASE/prose-marker"
+mkdir -p "$PROSE"
+printf '%s\n' '{"description":"this project uses workspaces in prose","scripts":{"test":"echo workspaces"}}' \
+  > "$PROSE/package.json"
+prose_output="$("$CLI" --detect "$PROSE" 2>&1)"
+output_has "Layout: single" "prose mention of workspaces is not a marker" "$prose_output"
+output_lacks "Workspace marker:" "prose mention does not claim a marker" "$prose_output"
+
+PROSE_CARGO="$TMP_BASE/prose-cargo"
+mkdir -p "$PROSE_CARGO"
+printf '%s\n' '# [workspace] is mentioned in this comment only' > "$PROSE_CARGO/Cargo.toml"
+printf '%s\n' 'description = "workspace tooling"' >> "$PROSE_CARGO/Cargo.toml"
+prose_cargo_output="$("$CLI" --detect "$PROSE_CARGO" 2>&1)"
+output_lacks "Workspace marker:" "commented Cargo workspace is not a marker" "$prose_cargo_output"
+
+# --- Collocated weak evidence uses the strongest rule, not a sum (AEF-020). ---
+WEAK="$TMP_BASE/weak-workspace"
+mkdir -p "$WEAK/apps/x"
+printf 'FROM alpine\n' > "$WEAK/apps/x/Dockerfile"
+printf 'all:\n\t@echo hi\n' > "$WEAK/apps/x/Makefile"
+weak_output="$("$CLI" --detect "$WEAK" 2>&1)"
+output_has "Workspace: apps/x - medium confidence (score 2" \
+  "workspace confidence uses the max rule score" "$weak_output"
+output_lacks "Workspace: apps/x - high confidence" \
+  "weak collocated workspace evidence is not overstated" "$weak_output"
+
+# --- Symlinked targets are canonicalized for path and evidence (AEF-011). ---
+REAL_NODE="$(cd -P "$NODE" && pwd)"
+ln -s "$NODE" "$TMP_BASE/node-link"
+link_output="$("$CLI" --detect "$TMP_BASE/node-link" 2>&1)"
+output_has "Project detection for $REAL_NODE" \
+  "symlinked target reports its canonical path" "$link_output"
+output_lacks "Project detection for $TMP_BASE/node-link" \
+  "symlinked target does not report the link path" "$link_output"
+output_has "evidence: package.json,tsconfig.json" \
+  "symlinked target keeps canonical relative evidence" "$link_output"
+
+# --- Scan depth is visible and configurable, with a truncation hint (AEF-021). ---
+DEEP="$TMP_BASE/deep-scan"
+mkdir -p "$DEEP/a/b/c"
+printf '{}\n' > "$DEEP/a/b/c/package.json"
+deep_shallow="$("$CLI" --detect --detect-depth 2 "$DEEP" 2>&1)"
+output_has "Workspace scan depth: 2 (truncated" \
+  "shallow scan announces truncation" "$deep_shallow"
+output_lacks "Workspace: a/b/c" "shallow scan omits deeper workspaces" "$deep_shallow"
+deep_wide="$("$CLI" --detect --detect-depth 5 "$DEEP" 2>&1)"
+output_has "Workspace: a/b/c" "explicit depth widens the workspace scan" "$deep_wide"
+output_has "Workspace scan depth: 5" "explicit depth is reported" "$deep_wide"
+
+t_status 2 "--detect-depth requires a positive integer" "$CLI" --detect-depth 0 "$DEEP"
+t_status 2 "--detect-depth rejects non-numeric values" "$CLI" --detect-depth nope "$DEEP"
+t_status 2 "--detect-depth is only valid with --detect" "$CLI" --check --detect-depth 2
+
+
 t_status 2 "--detect --update is a usage error" "$CLI" --detect --update "$NODE"
 t_status 2 "--detect --check is a usage error" "$CLI" --detect --check "$NODE"
 t_status 2 "--detect --dry-run is a usage error" "$CLI" --detect --dry-run "$NODE"

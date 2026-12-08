@@ -154,6 +154,38 @@ restore_profile core
 t_true "fixture registry validates after final restoration" \
   ai_validate_profiles "$FIXTURE" "$FIXTURE/config/manifest.json"
 
+# --- Profile adapters metadata is consumed, not inert (AEF-023) -------------
+replace_line "$FIXTURE/profiles/full.json" \
+  '  "adapters": ["claude-code","kilo-code","opencode"],' \
+  '  "adapters": ["claude-code"],'
+if ai_validate_profiles "$FIXTURE" "$FIXTURE/config/manifest.json" >/dev/null 2>&1; then
+  t_fail "adapters metadata missing a listed adapter is rejected"
+else
+  t_pass "adapters metadata missing a listed adapter is rejected"
+fi
+restore_profile full
+
+replace_line "$FIXTURE/profiles/core.json" '  "adapters": [],' \
+  '  "adapters": ["opencode"],'
+if ai_validate_profiles "$FIXTURE" "$FIXTURE/config/manifest.json" >/dev/null 2>&1; then
+  t_fail "adapters metadata naming an uninstalled adapter is rejected"
+else
+  t_pass "adapters metadata naming an uninstalled adapter is rejected"
+fi
+restore_profile core
+
+replace_line "$FIXTURE/profiles/full.json" \
+  '  "adapters": ["claude-code","kilo-code","opencode"],' \
+  '  "adapters": ["bogus-adapter"],'
+if ai_validate_profiles "$FIXTURE" "$FIXTURE/config/manifest.json" >/dev/null 2>&1; then
+  t_fail "unknown adapter metadata is rejected"
+else
+  t_pass "unknown adapter metadata is rejected"
+fi
+restore_profile full
+t_true "fixture registry validates after metadata restoration" \
+  ai_validate_profiles "$FIXTURE" "$FIXTURE/config/manifest.json"
+
 # --- Each profile installs exactly its declared file set -------------------
 for profile in minimal core full enterprise; do
   target="$TMP_BASE/install-$profile"
