@@ -1,6 +1,6 @@
 {
   "name": "@fahadbinsiddique/aef",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Universal, manifest-driven agentic engineering framework installer (agentic-init).",
   "license": "MIT",
   "author": "Agentic Engineering Framework contributors",
