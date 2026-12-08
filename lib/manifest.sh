@@ -69,6 +69,11 @@ ai_validate_source_entries() {
       rc=1
     }
   done < <(sed -n 's/.*{"entry":"\([^"]*\)".*/\1/p' "$manifest")
+  # Skill sources and destinations are checked against the canonical catalog so
+  # unknown IDs, symlinked sources, and malformed metadata fail closed before
+  # any target is touched (AEF-009/AEF-015).
+  ai_validate_skills "$root" || rc=1
+  ai_validate_skill_entries "$root" "$manifest" || rc=1
   return "$rc"
 }
 
@@ -167,7 +172,7 @@ ai_manifest_stage() {
     printf '  "install_date": "%s",\n' "$date"
     printf '  "installed_at": "%s",\n' "$installed_at"
     printf '  "integrations": [\n'
-    for record in "${AI_MANIFEST_INTEGRATIONS[@]}"; do
+    for record in ${AI_MANIFEST_INTEGRATIONS[@]+"${AI_MANIFEST_INTEGRATIONS[@]}"}; do
       ((first == 1)) || printf ',\n'
       printf '    {"integration":"%s"}' "$record"
       first=0
@@ -176,7 +181,7 @@ ai_manifest_stage() {
     printf '  ],\n'
     printf '  "skills": [\n'
     first=1
-    for record in "${AI_MANIFEST_SKILLS[@]}"; do
+    for record in ${AI_MANIFEST_SKILLS[@]+"${AI_MANIFEST_SKILLS[@]}"}; do
       ((first == 1)) || printf ',\n'
       IFS='|' read -r id enabled <<< "$record"
       printf '    {"id":"%s","enabled":%s}' "$id" "$enabled"
@@ -186,7 +191,7 @@ ai_manifest_stage() {
     printf '  ],\n'
     printf '  "files": [\n'
     first=1
-    for record in "${AI_MANIFEST_FILES[@]}"; do
+    for record in ${AI_MANIFEST_FILES[@]+"${AI_MANIFEST_FILES[@]}"}; do
       ((first == 1)) || printf ',\n'
       printf '    {"file":"%s"}' "$record"
       first=0
@@ -195,7 +200,7 @@ ai_manifest_stage() {
     printf '  ],\n'
     printf '  "hooks": [\n'
     first=1
-    for record in "${AI_MANIFEST_HOOKS[@]}"; do
+    for record in ${AI_MANIFEST_HOOKS[@]+"${AI_MANIFEST_HOOKS[@]}"}; do
       ((first == 1)) || printf ',\n'
       printf '    {"hook":"%s"}' "$record"
       first=0

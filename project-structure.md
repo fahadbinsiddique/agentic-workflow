@@ -1,211 +1,50 @@
-```
-└── 📁agentic-engineering-framework
-    └── 📁.github
-        └── 📁workflows
-            ├── .gitkeep
-    └── 📁adapters
-        └── 📁claude-code
-            └── 📁agents
-                ├── architect.md
-                ├── backend-engineer.md
-                ├── devops-engineer.md
-                ├── frontend-engineer.md
-                ├── qa-engineer.md
-                ├── researcher.md
-                ├── reviewer.md
-                ├── security-auditor.md
-            ├── CLAUDE.md
-        └── 📁kilo-code
-            └── 📁agents
-                ├── architect.md
-                ├── backend-engineer.md
-                ├── devops-engineer.md
-                ├── frontend-engineer.md
-                ├── qa-engineer.md
-                ├── researcher.md
-                ├── reviewer.md
-                ├── security-auditor.md
-            ├── .gitkeep
-        └── 📁opencode
-            └── 📁agents
-                ├── architect.md
-                ├── backend-engineer.md
-                ├── devops-engineer.md
-                ├── frontend-engineer.md
-                ├── qa-engineer.md
-                ├── researcher.md
-                ├── reviewer.md
-                ├── security-auditor.md
-            ├── opencode.json
-            ├── README.md
-    └── 📁bin
-        ├── .gitkeep
-        ├── agentic-init
-    └── 📁config
-        ├── .gitkeep
-        ├── detection.json
-        ├── integrations.json
-        ├── manifest.json
-    └── 📁docs
-        └── 📁archive
-            ├── .gitkeep
-        ├── ARCHITECTURE.md
-        ├── CLI.md
-        ├── ENVIRONMENT.md
-        ├── INSTALL.md
-        ├── PROFILES.md
-        ├── RELEASE_READINESS.md
-    └── 📁framework
-        └── 📁agents
-            ├── architect.md
-            ├── backend-engineer.md
-            ├── devops-engineer.md
-            ├── frontend-engineer.md
-            ├── qa-engineer.md
-            ├── researcher.md
-            ├── reviewer.md
-            ├── security-auditor.md
-        └── 📁core
-            ├── .editorconfig
-            ├── .gitignore
-            ├── AGENTS.md
-        └── 📁docs
-            ├── ADR.md
-            ├── AGENT_WORKFLOW.md
-            ├── CHANGELOG.md
-            ├── CLI_REFERENCE.md
-            ├── DEPLOYMENT.md
-            ├── GLOSSARY.md
-            ├── KNOWN_ISSUES.md
-            ├── PRD.md
-            ├── PROMPTS.md
-            ├── README.md
-            ├── SCHEMA_API.md
-            ├── SECURITY.md
-            ├── SYSTEM_ARCHITECTURE.md
-            ├── TASKS.md
-            ├── TESTING.md
-            ├── UI_UX.md
-        └── 📁hooks
-            ├── pre-commit
-            ├── pre-push
-        └── 📁scripts
-            ├── detect-stack.sh
-            ├── install-hooks.sh
-            ├── new-session.sh
-            ├── quality-gate.sh
-            ├── README.md
-            ├── validate-docs.sh
-        └── 📁skills
-            └── 📁backend-api
-                ├── SKILL.md
-            └── 📁code-review
-                ├── SKILL.md
-            └── 📁database-migration
-                ├── SKILL.md
-            └── 📁debugging
-                ├── SKILL.md
-            └── 📁feature-development
-                ├── SKILL.md
-            └── 📁frontend-development
-                ├── SKILL.md
-            └── 📁project-audit
-                ├── SKILL.md
-            └── 📁release-check
-                ├── SKILL.md
-            └── 📁security-audit
-                ├── SKILL.md
-            ├── README.md
-        └── 📁templates
-            └── 📁github
-                ├── dependabot.yml
-                ├── pull_request_template.md
-            └── 📁workflows
-                ├── docs-validation.yml
-                ├── quality-gates.yml
-            ├── agent-runtime-README.md
-            ├── global-AGENTS.md
-            ├── HANDOFF.md
-            ├── plan.md
-            ├── plans-README.md
-            ├── project-profile.md
-            ├── quality.conf
-            ├── report.md
-            ├── reports-README.md
-            ├── session.md
-            ├── sessions-README.md
-            ├── target-README.md
-            ├── TASKS.md
-    └── 📁lib
-        ├── .gitkeep
-        ├── backup.sh
-        ├── common.sh
-        ├── detector.sh
-        ├── hooks.sh
-        ├── installer.sh
-        ├── integrations.sh
-        ├── manifest.sh
-        ├── merge.sh
-        ├── profiles.sh
-        ├── render.sh
-        ├── skills.sh
-        ├── validator.sh
-    └── 📁profiles
-        └── 📁core
-            ├── .gitkeep
-        └── 📁enterprise
-            ├── .gitkeep
-        └── 📁full
-            ├── .gitkeep
-        └── 📁minimal
-            ├── .gitkeep
-        ├── core.json
-        ├── enterprise.json
-        ├── full.json
-        ├── minimal.json
-    └── 📁tests
-        └── 📁adapters
-            ├── p6-adapters.sh
-        └── 📁detector
-            ├── .gitkeep
-            ├── p4-detect.sh
-            ├── p4-structure.sh
-            ├── p8-edge.sh
-        └── 📁fixtures
-            ├── .gitkeep
-        └── 📁installer
-            ├── .gitkeep
-            ├── p2-cli.sh
-            ├── p2-libraries.sh
-            ├── p2-structure.sh
-            ├── p3-hooks.sh
-            ├── p3-install.sh
-            ├── p3-rollback.sh
-            ├── p3-structure.sh
-            ├── p8-existing-files.sh
-            ├── p8-targets.sh
-        └── 📁integrations
-            ├── p8-optional-tools.sh
-        └── 📁merger
-            ├── .gitkeep
-            ├── p3-merge.sh
-        └── 📁profiles
-            ├── p5-profiles.sh
-            ├── p5-structure.sh
-            ├── p8-switches.sh
-        └── 📁skills
-            ├── skills-funnel.sh
-        └── 📁structure
-            ├── p1-structure.sh
-        └── 📁updater
-            ├── .gitkeep
-            ├── p7-remove.sh
-            ├── p7-update.sh
-            ├── p8-lifecycle.sh
-        ├── run-tests.sh
-        ├── test-lib.sh
-    ├── LICENSE
-    ├── package.json
-    ├── README.md
-    └── VERSION
+# Project Structure
+
+```text
+agentic-engineering-framework/
+├── .github/
+│   └── workflows/                 # CI/CD automation
+│       └── publish.yml            # Automated npm publishing
+├── bin/
+│   └── agentic-init               # Main CLI entry point
+├── config/                        # Configuration files
+│   ├── detection.json             # Stack detection rules
+│   ├── integrations.json          # Integration registry
+│   └── manifest.json              # Source manifest
+├── docs/                          # User documentation
+│   ├── INSTALL.md                 # Installation guide
+│   ├── CLI.md                     # CLI reference
+│   ├── PROFILES.md                # Profile documentation
+│   └── ARCHITECTURE.md            # Architecture overview
+├── framework/                     # Universal core framework
+│   ├── agents/                    # AI agent definitions
+│   ├── core/                      # Core templates and configs
+│   │   └── AGENTS.md              # Canonical agent config
+│   ├── docs/                      # Framework documentation
+│   ├── hooks/                     # Git hooks
+│   ├── scripts/                   # Utility scripts
+│   ├── skills/                    # Skill definitions
+│   │   ├── backend-api/
+│   │   ├── code-review/
+│   │   ├── debugging/
+│   │   └── ...                    # Other skills
+│   └── templates/                 # Reusable templates
+├── adapters/                      # Tool-specific adapters
+│   ├── claude-code/               # Claude Code adapter
+│   ├── kilo-code/                 # Kilo Code adapter
+│   └── opencode/                  # OpenCode adapter
+├── profiles/                      # Install profiles
+│   ├── minimal.json               # Minimal profile
+│   ├── core.json                  # Core profile (default)
+│   ├── full.json                  # Full profile
+│   └── enterprise.json            # Enterprise profile
+├── lib/                           # Installer libraries
+│   ├── installer.sh               # Core installer logic
+│   ├── backup.sh                  # Backup/rollback
+│   ├── hooks.sh                   # Git hook management
+│   └── ...                        # Other libraries
+├── package.json                   # npm package configuration
+├── README.md                      # Project overview
+├── LICENSE                        # MIT license
+└── VERSION                        # Version number
 ```

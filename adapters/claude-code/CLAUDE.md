@@ -21,7 +21,7 @@
 - **Read-only specialists first.** Generated subagents live in `.claude/agents/` and cover architecture, backend/frontend review, QA analysis, security audit, research, DevOps review, and independent code review. Do not let a specialist edit production code unless the main session explicitly grants a disjoint file scope and worktree.
 - **Skills are canonical at `.agents/skills/`.** Load `SKILL.md` files directly when the task matches their activation conditions. Do not copy skill content into this file.
 - **OpenCode compatibility.** OpenCode reads `AGENTS.md` natively and also discovers `.agents/skills/`. Do not create a second rules file for OpenCode.
-- **Hooks and scripts.** Use the shared scripts in `scripts/` and the Git hooks in `.agent/hooks/`. Do not create a separate Claude-only quality gate.
+- **Hooks and scripts.** Use the shared scripts in `scripts/` and the Git hooks installed by `agentic-init` in the repository's Git hook directory (`git rev-parse --git-path hooks`, usually `.git/hooks/`). Do not create a separate Claude-only quality gate.
 - **No duplicate instructions.** If Claude needs a tool-specific setting, put it in an adapter file and link to the canonical rule here.
 - **Stop conditions.** Follow the approval matrix and stop conditions in `AGENTS.md`. If Claude Code lacks a configured subagent, perform the review as a read-only task rather than skipping it.
 

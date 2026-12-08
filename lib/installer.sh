@@ -52,14 +52,14 @@ ai_describe_plan() {
 # Internal plan record: ACTION|kind|dst|src|reason
 ai_plan_records() {
   local record
-  for record in "${AI_PLAN[@]}"; do
+  for record in ${AI_PLAN[@]+"${AI_PLAN[@]}"}; do
     printf '%s\n' "$record"
   done
 }
 
 ai_plan_conflicts() {
   local record action
-  for record in "${AI_PLAN[@]}"; do
+  for record in ${AI_PLAN[@]+"${AI_PLAN[@]}"}; do
     IFS='|' read -r action _ <<< "$record"
     [[ "$action" == "CONFLICT" ]] && printf '%s\n' "$record"
   done
@@ -67,7 +67,7 @@ ai_plan_conflicts() {
 
 ai_count_action() {
   local want="$1" record action count=0
-  for record in "${AI_PLAN[@]}"; do
+  for record in ${AI_PLAN[@]+"${AI_PLAN[@]}"}; do
     IFS='|' read -r action _ <<< "$record"
     [[ "$action" == "$want" ]] && count=$((count + 1))
   done
@@ -91,12 +91,24 @@ ai_plan_install() {
   ai_validate_source_entries "$root" "$manifest" || return 1
   ai_render_init_context "$target" "$version" "$date"
 
-  # If skills_csv is provided, build an ID-only lookup set for fast filtering.
-  # The CSV may carry id|enabled records from a previous installation.
-  local skills_lookup="" skill_id
+  # If skills_csv is provided, validate every requested ID against the skill
+  # entries that the selected profile actually installs. This prevents a
+  # minimal-profile install from recording skills it never copies (AEF-015).
+  local skills_lookup="" skill_id available_skills=","
   if [[ -n "$skills_csv" ]]; then
+    while IFS='|' read -r src dst kind render; do
+      [[ "$dst" == .agents/skills/*/SKILL.md ]] || continue
+      skill_id="${dst#.agents/skills/}"
+      skill_id="${skill_id%%/*}"
+      ai_skill_valid "$skill_id" || continue
+      available_skills="${available_skills}${skill_id},"
+    done < <(ai_manifest_entries "$manifest" "$profile")
     while IFS= read -r skill_id; do
       [[ -n "$skill_id" ]] || continue
+      if [[ "$available_skills" != *",$skill_id,"* ]]; then
+        ai_error "profile $profile does not install skill: $skill_id"
+        return 1
+      fi
       skills_lookup="${skills_lookup:+$skills_lookup,}$skill_id"
     done < <(ai_skill_csv_ids "$skills_csv")
     skills_lookup=",$skills_lookup,"
@@ -117,6 +129,14 @@ ai_plan_install() {
     merged="$AI_TEMP/merged.$n"
     ai_materialize "$root/$src" "$render" "$desired" "$root" || return 1
 
+    # A symlinked parent would let apply fail midway or write outside the
+    # target. Reject it during planning as a hard conflict so --dry-run and a
+    # real install/update report the same verdict before any mutation.
+    if ai_parent_path_has_symlink "$target" "$dst"; then
+      ai_plan_add CONFLICT_HARD "$kind" "$dst" "$src" "symlink in destination path"
+      continue
+    fi
+
     if [[ "$kind" == "managed" ]]; then
       ai_block_merge "$desired" "$target/$dst" "$merged" || return 1
       current_or_merged="$merged"
@@ -126,7 +146,11 @@ ai_plan_install() {
 
     desired_hash="$(ai_hash_file "$current_or_merged")" || return 1
     if [[ -L "$target/$dst" ]]; then
-      ai_plan_add CONFLICT "$kind" "$dst" "$src" "destination is a symlink"
+      if [[ "$dst" == .agents/skills/*/SKILL.md ]]; then
+        ai_plan_add CONFLICT_HARD "$kind" "$dst" "$src" "skill destination is a symlink"
+      else
+        ai_plan_add CONFLICT "$kind" "$dst" "$src" "destination is a symlink"
+      fi
       continue
     fi
     if [[ -d "$target/$dst" ]]; then
@@ -187,6 +211,16 @@ ai_recorded_path_has_symlink() {
   return 1
 }
 
+# Check only the parent components of a destination. The final component has
+# its own conflict handling so an existing destination symlink keeps its
+# specific reason, while a symlinked directory anywhere above it is rejected.
+ai_parent_path_has_symlink() {
+  local target="$1" relative="$2" parent
+  parent="$(dirname "$relative")"
+  [[ "$parent" == "." ]] && return 1
+  ai_recorded_path_has_symlink "$target" "$parent"
+}
+
 # Reconcile files recorded by an earlier installation that are absent from the
 # currently selected profile. Everything is planned and staged before any write.
 ai_plan_update_orphans() {
@@ -201,7 +235,7 @@ ai_plan_update_orphans() {
   while IFS= read -r record; do
     IFS='|' read -r dst hash kind mode <<< "$record"
     desired=0
-    for rec in "${AI_PLAN[@]}"; do
+    for rec in ${AI_PLAN[@]+"${AI_PLAN[@]}"}; do
       IFS='|' read -r action2 kind2 dst2 src2 reason2 <<< "$rec"
       [[ "$action2" == "INTEGRATION" ]] && continue
       [[ "$dst2" == "$dst" ]] && { desired=1; break; }
@@ -354,7 +388,7 @@ ai_plan_report() {
   local orphan_remove=0 orphan_strip=0 remove_file=0 strip_file=0
   local hook_restore=0 hook_remove=0 keep_hook=0 skip=0 integration=0
   printf 'Plan:\n'
-  for record in "${AI_PLAN[@]}"; do
+  for record in ${AI_PLAN[@]+"${AI_PLAN[@]}"}; do
     IFS='|' read -r action kind dst src reason <<< "$record"
     case "$action" in
       CREATE)         create=$((create + 1)) ;;
@@ -388,7 +422,7 @@ ai_ensure_parent() {
   parent="$(dirname "$dst")"
   [[ "$parent" == "." ]] && return 0
   IFS='/' read -r -a parts <<< "$parent"
-  for part in "${parts[@]}"; do
+  for part in ${parts[@]+"${parts[@]}"}; do
     [[ -z "$part" ]] && continue
     ai_safe_relative "$part" || return 1
     rel="${rel:+$rel/}$part"
@@ -453,7 +487,7 @@ ai_journal_build_lines() {
     # matches. Legacy journals leave it blank and are handled conservatively.
     printf 'manifest_hash|\n'
 
-    for record in "${AI_PLAN[@]}"; do
+    for record in ${AI_PLAN[@]+"${AI_PLAN[@]}"}; do
       IFS='|' read -r action kind dst src reason <<< "$record"
       case "$action" in
         INTEGRATION|SKIP) continue ;;
@@ -533,14 +567,26 @@ ai_journal_build_lines() {
       printf 'STATE|INTEGRATIONS|%s|%d|%s|%s\n' "$backup_rel" "$created" \
         "${expected:--}" "$backup_digest"
     fi
-    if [[ -n "$skills_csv" ]]; then
+    if [[ -n "$skills_csv" || -f "$target/.agentic/SKILLS.md" ]]; then
       doc="$target/.agentic/SKILLS.md"
       created=0
-      [[ -f "$doc" ]] || created=1
-      expected="$(ai_hash_file "$skills_expected" 2>/dev/null || true)"
+      expected=""
       backup_rel="-"
       backup_digest="-"
-      if [[ "$created" == "0" ]] && ! cmp -s "$skills_expected" "$doc"; then
+      if [[ -n "$skills_csv" ]]; then
+        [[ -f "$doc" ]] || created=1
+        expected="$(ai_hash_file "$skills_expected" 2>/dev/null || true)"
+        # Apply backs up an existing state file only when it will be removed or
+        # replaced with different bytes. Do not require a backup otherwise.
+        if [[ "$created" == "0" ]] && ! cmp -s "$skills_expected" "$doc"; then
+          backup_rel=".agentic/backups/$backup_name/.agentic/SKILLS.md"
+          backup_digest="$(ai_hash_file "$doc" 2>/dev/null || true)"
+          backup_digest="${backup_digest:--}"
+        fi
+      elif [[ -f "$doc" ]]; then
+        # A profile without skills clears stale advisory state. Recovery can
+        # restore the backed-up document if the interrupted apply removed it.
+        expected="-"
         backup_rel=".agentic/backups/$backup_name/.agentic/SKILLS.md"
         backup_digest="$(ai_hash_file "$doc" 2>/dev/null || true)"
         backup_digest="${backup_digest:--}"
@@ -556,7 +602,7 @@ ai_rollback() {
   local target="$1" backup_dir="$2" backup rel i name
   ai_error "installation failed; rolling back"
 
-  for backup in "${AI_BACKUPS[@]}"; do
+  for backup in ${AI_BACKUPS[@]+"${AI_BACKUPS[@]}"}; do
     rel="${backup#$backup_dir/}"
     if [[ -f "$backup" ]]; then
       if cp -p "$backup" "$target/$rel"; then
@@ -566,7 +612,7 @@ ai_rollback() {
       fi
     fi
   done
-  for rel in "${AI_CREATED[@]}"; do
+  for rel in ${AI_CREATED[@]+"${AI_CREATED[@]}"}; do
     rm -f "$target/$rel" || ai_warn "could not remove created file $rel"
   done
   rm -f "$target/.agentic/.manifest.json.tmp.$$"
@@ -574,14 +620,14 @@ ai_rollback() {
     rmdir "${AI_CREATED_DIRS[$i]}" 2>/dev/null || true
   done
 
-  for name in "${AI_HOOK_CREATED[@]}"; do
+  for name in ${AI_HOOK_CREATED[@]+"${AI_HOOK_CREATED[@]}"}; do
     local hook_dir
     hook_dir="$(ai_hook_dir "$target")" || continue
     rm -f "$hook_dir/$name" "$hook_dir/$name.agentic-init-framework" \
       "$hook_dir/$name.agentic-init-user" || ai_warn "could not remove hook $name"
   done
   local rec owner
-  for rec in "${AI_HOOK_PLAN[@]}"; do
+  for rec in ${AI_HOOK_PLAN[@]+"${AI_HOOK_PLAN[@]}"}; do
     IFS='|' read -r name owner _ <<< "$rec"
     [[ "$owner" == "chained" ]] || continue
     ai_hook_remove "$target" "$name" "" 1 || ai_warn "could not restore hook $name"
@@ -611,6 +657,7 @@ ai_apply_plan() {
   local backup_name backup_dir state_dir record action kind dst src reason
   local n=0 desired merged final_source executable hook_record name owner hash
   local doc tmpdoc backed manifest_tmp manifest_hash journal_lines transaction_id
+  local skill_record skill_id planned_skills filtered_skills
 
   HOOKS_ENABLED="${HOOKS_ENABLED:-1}"
   state_dir="$target/.agentic"
@@ -623,6 +670,36 @@ ai_apply_plan() {
     ai_plan_report >&2
     return "$AI_EXIT_CONFLICT"
   fi
+
+  # Only record skills whose SKILL.md actually appears in the final plan. The
+  # plan-time profile check normally guarantees this; the filter is a
+  # defense-in-depth guard against phantom manifest entries (AEF-015).
+  if [[ -n "$skills_csv" ]]; then
+    planned_skills=","
+    for record in ${AI_PLAN[@]+"${AI_PLAN[@]}"}; do
+      IFS='|' read -r action kind dst src reason <<< "$record"
+      case "$action" in
+        CREATE|REPLACE|NOOP) ;;
+        *) continue ;;
+      esac
+      [[ "$dst" == .agents/skills/*/SKILL.md ]] || continue
+      skill_id="${dst#.agents/skills/}"
+      skill_id="${skill_id%%/*}"
+      planned_skills="${planned_skills}${skill_id},"
+    done
+    filtered_skills=""
+    while IFS= read -r skill_record; do
+      [[ -n "$skill_record" ]] || continue
+      skill_id="${skill_record%%|*}"
+      if [[ "$planned_skills" != *",$skill_id,"* ]]; then
+        ai_warn "skill $skill_id is not in the final plan; not recording it"
+        continue
+      fi
+      filtered_skills="${filtered_skills:+$filtered_skills,}$skill_record"
+    done < <(ai_skill_csv_records "$skills_csv")
+    skills_csv="$filtered_skills"
+  fi
+
   [[ -f "$state_dir/manifest.json" ]] && AI_MANIFEST_EXISTED=1
   backup_name="$(ai_backup_name)"
   backup_dir="$(ai_backup_root "$target")/$backup_name"
@@ -651,7 +728,7 @@ ai_apply_plan() {
     done < <(ai_manifest_hooks "$target")
   fi
 
-  for record in "${AI_PLAN[@]}"; do
+  for record in ${AI_PLAN[@]+"${AI_PLAN[@]}"}; do
     IFS='|' read -r action kind dst src reason <<< "$record"
     if [[ "$action" == "INTEGRATION" ]]; then
       ai_manifest_add_integration "$dst"
@@ -806,7 +883,7 @@ ai_apply_plan() {
   else
     # Default: all skills in plan (backward compatible)
     local skill_dst
-    for record in "${AI_PLAN[@]}"; do
+    for record in ${AI_PLAN[@]+"${AI_PLAN[@]}"}; do
       IFS='|' read -r action kind dst src reason <<< "$record"
       if [[ "$action" != "INTEGRATION" && "$dst" == .agents/skills/*/SKILL.md ]]; then
         skill_dst="${dst#.agents/skills/}"
@@ -843,6 +920,14 @@ ai_apply_plan() {
       cp "$tmpdoc" "$doc" || { ai_rollback "$target" "$backup_dir"; return $?; }
       AI_CREATED+=(".agentic/SKILLS.md")
     fi
+  elif [[ -f "$state_dir/SKILLS.md" ]]; then
+    # The selected profile installs no skills. Remove stale advisory state
+    # rather than leaving phantom skill documentation behind.
+    backed="$(ai_create_backup "$target" ".agentic/SKILLS.md" "$backup_dir")" || {
+      ai_rollback "$target" "$backup_dir"; return $?;
+    }
+    AI_BACKUPS+=("$backed")
+    rm -f "$state_dir/SKILLS.md" || { ai_rollback "$target" "$backup_dir"; return $?; }
   fi
 
   ai_manifest_stage "$target" "$version" "$profile" "$date" "$installed_at" > "$AI_TEMP/manifest-stage-path" || {
@@ -1500,11 +1585,11 @@ ai_install() {
 ai_rollback_remove() {
   local target="$1" backup_dir="$2" backup rel name
   ai_error "removal failed; restoring backups"
-  for backup in "${AI_BACKUPS[@]}"; do
+  for backup in ${AI_BACKUPS[@]+"${AI_BACKUPS[@]}"}; do
     rel="${backup#$backup_dir/}"
     [[ -f "$backup" ]] && cp -p "$backup" "$target/$rel" || ai_warn "could not restore $rel"
   done
-  for name in "${AI_HOOK_BACKUPS[@]}"; do
+  for name in ${AI_HOOK_BACKUPS[@]+"${AI_HOOK_BACKUPS[@]}"}; do
     local hook_dir
     hook_dir="$(ai_hook_dir "$target")" || continue
     if [[ -f "$backup_dir/hooks/$name" ]]; then
@@ -1545,7 +1630,7 @@ ai_uninstall() {
   fi
 
   # Back up every file, hook, and state file that this removal will change.
-  for record in "${AI_PLAN[@]}"; do
+  for record in ${AI_PLAN[@]+"${AI_PLAN[@]}"}; do
     IFS='|' read -r action kind dst src reason <<< "$record"
     case "$action" in
       REMOVE_FILE|STRIP_FILE)
@@ -1556,7 +1641,7 @@ ai_uninstall() {
         ;;
     esac
   done
-  for record in "${AI_PLAN[@]}"; do
+  for record in ${AI_PLAN[@]+"${AI_PLAN[@]}"}; do
     IFS='|' read -r action kind dst src reason <<< "$record"
     case "$action" in
       HOOK_RESTORE|HOOK_REMOVE)
@@ -1577,7 +1662,7 @@ ai_uninstall() {
         ;;
     esac
   done
-  for rel in .agentic/manifest.json .agentic/INTEGRATIONS.md; do
+  for rel in .agentic/manifest.json .agentic/INTEGRATIONS.md .agentic/SKILLS.md; do
     [[ -f "$target/$rel" && ! -L "$target/$rel" ]] || continue
     backed="$(ai_create_backup "$target" "$rel" "$backup_dir")" || {
       ai_rollback_remove "$target" "$backup_dir"; ai_plan_cleanup; return $?;
@@ -1585,7 +1670,7 @@ ai_uninstall() {
     AI_BACKUPS+=("$backed")
   done
 
-  for record in "${AI_PLAN[@]}"; do
+  for record in ${AI_PLAN[@]+"${AI_PLAN[@]}"}; do
     IFS='|' read -r action kind dst src reason <<< "$record"
     case "$action" in
       REMOVE_FILE)
@@ -1612,7 +1697,8 @@ ai_uninstall() {
     return "$rc"
   fi
 
-  rm -f "$target/.agentic/manifest.json" "$target/.agentic/INTEGRATIONS.md" || rc=1
+  rm -f "$target/.agentic/manifest.json" "$target/.agentic/INTEGRATIONS.md" \
+    "$target/.agentic/SKILLS.md" || rc=1
   if (( rc != 0 )); then
     ai_rollback_remove "$target" "$backup_dir"
     ai_plan_cleanup

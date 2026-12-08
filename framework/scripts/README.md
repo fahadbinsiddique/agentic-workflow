@@ -8,7 +8,7 @@ Deterministic automation shared by humans, agents, Git hooks, and CI.
 | `quality-gate.sh` | Run documentation plus configured stack-specific checks; never reports a false pass |
 | `install-hooks.sh` | Chain pre-commit and pre-push hooks without replacing user hooks; honors `core.hooksPath` |
 | `new-session.sh` | Archive the current handoff and start a new session handoff |
-| `detect-stack.sh` | Report stack evidence without choosing or installing anything |
+| `detect-stack.sh` | Thin read-only wrapper for `agentic-init --detect`; no rules of its own |
 
 ## Quality Gate Results
 

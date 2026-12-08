@@ -52,31 +52,35 @@ t_output_has() {
 
 # File assertions fail closed: a missing target is a failure for both positive
 # and negative checks. A negative check must never pass merely because the file
-# it was supposed to inspect does not exist.
+# it was supposed to inspect does not exist or cannot be read. grep exits 0 for
+# a match, 1 for no match, and >1 for an error (for example EACCES), so the
+# status must be distinguished rather than treated as a boolean.
 t_file_has() {
-  local file="$1" needle="$2" label="$3"
+  local file="$1" needle="$2" label="$3" rc=0
   if [[ ! -f "$file" ]]; then
     t_fail "$label (missing file: $file)"
     return 0
   fi
-  if grep -qF -- "$needle" "$file"; then
-    t_pass "$label"
-  else
-    t_fail "$label (missing '$needle' in $file)"
-  fi
+  grep -qF -- "$needle" "$file" || rc=$?
+  case "$rc" in
+    0) t_pass "$label" ;;
+    1) t_fail "$label (missing '$needle' in $file)" ;;
+    *) t_fail "$label (cannot inspect $file: grep exit $rc)" ;;
+  esac
 }
 
 t_file_lacks() {
-  local file="$1" needle="$2" label="$3"
+  local file="$1" needle="$2" label="$3" rc=0
   if [[ ! -f "$file" ]]; then
     t_fail "$label (missing file: $file)"
     return 0
   fi
-  if grep -qF -- "$needle" "$file"; then
-    t_fail "$label (unexpected '$needle' in $file)"
-  else
-    t_pass "$label"
-  fi
+  grep -qF -- "$needle" "$file" || rc=$?
+  case "$rc" in
+    0) t_fail "$label (unexpected '$needle' in $file)" ;;
+    1) t_pass "$label" ;;
+    *) t_fail "$label (cannot inspect $file: grep exit $rc)" ;;
+  esac
 }
 
 # Portable literal substring replacement. Unlike sed -i this works with both

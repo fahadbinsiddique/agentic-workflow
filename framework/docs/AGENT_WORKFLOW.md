@@ -523,8 +523,8 @@ Prompts are not enforcement. Use deterministic tooling.
 | Automation | Purpose | Current implementation |
 | --- | --- | --- |
 | Documentation validation | Required files, links, task schema, skills, agents | `scripts/validate-docs.sh` |
-| Pre-commit hook | Fast checks before commit | `.agent/hooks/pre-commit` |
-| Pre-push hook | Full checks before push | `.agent/hooks/pre-push` |
+| Pre-commit hook | Fast checks before commit | `$(git rev-parse --git-path hooks)/pre-commit` |
+| Pre-push hook | Full checks before push | `$(git rev-parse --git-path hooks)/pre-push` |
 | CI documentation gate | Validate docs on push/PR | `.github/workflows/docs-validation.yml` |
 | CI quality gate | Run configured checks on PR | `.github/workflows/quality-gates.yml` |
 | Dependency updates | GitHub Actions updates | `.github/dependabot.yml` |

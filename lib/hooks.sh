@@ -105,36 +105,36 @@ ai_hook_install() {
   # outside the target tree, so they are copied into the state backup root.
   hook_backup="$backup_dir/hooks/$name"
   mkdir -p "$(dirname "$hook_backup")" || {
-    ai_hook_drop_partial "${partial[@]}"; return 1;
+    ai_hook_drop_partial ${partial[@]+"${partial[@]}"}; return 1;
   }
   cp -p "$dest" "$hook_backup" || {
-    ai_hook_drop_partial "${partial[@]}"; return 1;
+    ai_hook_drop_partial ${partial[@]+"${partial[@]}"}; return 1;
   }
   partial+=("$hook_backup")
   ai_verify_backup "$dest" "$hook_backup" || {
-    ai_hook_drop_partial "${partial[@]}"; return 1;
+    ai_hook_drop_partial ${partial[@]+"${partial[@]}"}; return 1;
   }
   cp -p "$dest" "$user_copy" || {
-    ai_hook_drop_partial "${partial[@]}"; return 1;
+    ai_hook_drop_partial ${partial[@]+"${partial[@]}"}; return 1;
   }
   partial+=("$user_copy")
   cp "$src" "$fw_copy" || {
-    ai_hook_drop_partial "${partial[@]}"; return 1;
+    ai_hook_drop_partial ${partial[@]+"${partial[@]}"}; return 1;
   }
   partial+=("$fw_copy")
   if ! chmod +x "$fw_copy"; then
-    ai_hook_drop_partial "${partial[@]}"; return 1
+    ai_hook_drop_partial ${partial[@]+"${partial[@]}"}; return 1
   fi
   tmp="$dest.agentic-init-new"
   ai_hook_wrapper "$user_copy" "$fw_copy" > "$tmp" || {
-    ai_hook_drop_partial "${partial[@]}"; return 1;
+    ai_hook_drop_partial ${partial[@]+"${partial[@]}"}; return 1;
   }
   partial+=("$tmp")
   if ! chmod +x "$tmp"; then
-    ai_hook_drop_partial "${partial[@]}"; return 1
+    ai_hook_drop_partial ${partial[@]+"${partial[@]}"}; return 1
   fi
   mv "$tmp" "$dest" || {
-    ai_hook_drop_partial "${partial[@]}"; return 1;
+    ai_hook_drop_partial ${partial[@]+"${partial[@]}"}; return 1;
   }
   printf '%s|chained|%s\n' "$name" "$hash"
   return 0

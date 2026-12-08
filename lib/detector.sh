@@ -85,7 +85,35 @@ ai_detection_signal_weight() {
 }
 
 # A signal may be a basename glob or a content hint such as
-# package.json[workspaces]. Content hints stay literal: no shell evaluation.
+# package.json[workspaces]. Content hints are matched structurally (JSON keys,
+# TOML tables, dependency lines) instead of as literal prose (AEF-010).
+ai_detection_content_matches() {
+  local file="$1" keyword="$2" base="${1##*/}"
+  case "$base" in
+    package.json)
+      grep -Eq "\"$keyword\"[[:space:]]*:" "$file" 2>/dev/null
+      ;;
+    Cargo.toml)
+      grep -Eq "^[[:space:]]*\\[$keyword\\][[:space:]]*(#.*)?$" "$file" 2>/dev/null
+      ;;
+    pyproject.toml)
+      grep -v '^[[:space:]]*#' "$file" 2>/dev/null | \
+        grep -Eq "(^|[[:space:]\"',\[])$keyword([[:space:]\"',\]=<>!~;]|$)"
+      ;;
+    requirements.txt)
+      grep -Ev '^[[:space:]]*(#|$)' "$file" 2>/dev/null | \
+        grep -Eq "^[[:space:]]*$keyword([[:space:]]|\\[|[<>=!~;]|$)"
+      ;;
+    docker-compose.yml|docker-compose.yaml)
+      grep -Eq "(^|[[:space:]])image:[[:space:]]*[^#]*$keyword|^[[:space:]]*$keyword[[:space:]]*:" \
+        "$file" 2>/dev/null
+      ;;
+    *)
+      grep -Eq "(^|[^[:alnum:]_-])$keyword([^[:alnum:]_-]|$)" "$file" 2>/dev/null
+      ;;
+  esac
+}
+
 ai_detection_signal_matches() {
   local signal="$1" file="$2" pattern keyword base
   pattern="$(ai_detection_signal_pattern "$signal")"
@@ -96,8 +124,8 @@ ai_detection_signal_matches() {
     keyword="${keyword%]}"
     pattern="${pattern%%[*}"
     [[ "$base" == $pattern ]] || return 1
-    grep -Fq -- "$keyword" "$file" 2>/dev/null || return 1
-    return 0
+    ai_detection_content_matches "$file" "$keyword"
+    return $?
   fi
 
   [[ "$base" == $pattern ]]
@@ -123,6 +151,29 @@ ai_detection_ignored_dir() {
       ;;
   esac
   return 1
+}
+
+# Resolve an accepted target through `cd -P` so a symlinked root reports the
+# same canonical evidence and display path as the real directory (AEF-011).
+ai_detection_canonical_target() {
+  local target="$1" canonical
+  canonical="$(cd -P "$target" 2>/dev/null && pwd)" || return 1
+  [[ -n "$canonical" ]] || return 1
+  printf '%s\n' "$canonical"
+}
+
+# True when non-ignored directories exist just beyond the configured depth, so
+# the report can say the scan was truncated (AEF-021).
+ai_detection_scan_truncated() {
+  local target_root="$1" max_depth="$2" next_depth found
+  next_depth=$((max_depth + 1))
+  found="$(find "$target_root" -mindepth "$next_depth" -maxdepth "$next_depth" \
+    -type d \( -name .git -o -name node_modules -o -name .agentic -o \
+      -name vendor -o -name dist -o -name build -o -name out -o \
+      -name target -o -name coverage -o -name .venv -o -name __pycache__ -o \
+      -name .next -o -name .nuxt -o -name .output -o -name bower_components \) -prune \
+    -o -type d -print -quit 2>/dev/null)"
+  [[ -n "$found" ]]
 }
 
 # Keep display paths from colliding with the pipe/comma record delimiters.
@@ -152,7 +203,7 @@ ai_detection_append_evidence() {
   result="$current"
   local -a items=()
   IFS=',' read -ra items <<< "$addition"
-  for item in "${items[@]}"; do
+  for item in ${items[@]+"${items[@]}"}; do
     [[ -n "$item" ]] || continue
     case ",$result," in
       *",$item,"*) continue ;;
@@ -288,14 +339,15 @@ ai_detection_records() {
   local framework_root="$1" target_root="$2" max_depth="${3:-$AI_DETECT_MAX_DEPTH}"
   local registry marker_line marker_conf="unknown" marker_score=0 marker_evidence=""
   local line id label scope score evidence confidence
-  local dir ws_total ws_stacks ws_evidence ws_conf nested root_max=0
-  local layout layout_conf
+  local dir ws_total ws_max ws_stacks ws_evidence ws_conf nested root_max=0
+  local layout layout_conf truncated=0
   local i j
   local -a candidates=() kept_dirs=() workspace_records=()
 
   [[ "$max_depth" =~ ^[0-9]+$ ]] || max_depth="4"
   ((max_depth > 0)) || max_depth="4"
   ai_validate_target "$target_root" || return 1
+  target_root="$(ai_detection_canonical_target "$target_root")" || return 1
   registry="$(ai_detection_registry_path "$framework_root")"
   [[ -s "$registry" ]] || {
     ai_error "missing detection registry: config/detection.json"
@@ -328,20 +380,22 @@ ai_detection_records() {
     done
     ((nested == 1)) && continue
 
-    ws_total=0
+    ws_max=0
     ws_stacks=""
     ws_evidence=""
     while IFS='|' read -r scope id label confidence score evidence; do
       ai_detection_add_stack "$id" "$label" "$score" "$evidence"
-      ws_total=$((ws_total + score))
+      ((score > ws_max)) && ws_max="$score"
       ws_stacks="$(ai_detection_append_evidence "$ws_stacks" "$id")"
       ws_evidence="$(ai_detection_append_evidence "$ws_evidence" "$evidence")"
     done < <(ai_detection_analyze_dir "$framework_root" "$target_root" "$dir" workspace)
-    ((ws_total > 0)) || continue
+    ((ws_max > 0)) || continue
 
     kept_dirs+=("$dir")
-    ws_conf="$(ai_detection_confidence "$ws_total")"
-    workspace_records+=("workspace|$(ai_detection_clean_relative "${dir#"$target_root"/}")|$ws_conf|$ws_total|${ws_stacks%,}|${ws_evidence%,}")
+    # Workspace confidence is the strongest rule in that directory, not a sum
+    # that makes weak co-located evidence look high confidence (AEF-020).
+    ws_conf="$(ai_detection_confidence "$ws_max")"
+    workspace_records+=("workspace|$(ai_detection_clean_relative "${dir#"$target_root"/}")|$ws_conf|$ws_max|${ws_stacks%,}|${ws_evidence%,}")
   done
 
   if [[ "$marker_conf" == "high" || "$marker_conf" == "medium" ]]; then
@@ -358,6 +412,8 @@ ai_detection_records() {
   printf 'summary|%s|%s|%s|%s|%s|%s\n' \
     "$layout" "$layout_conf" "${#kept_dirs[@]}" "${#AI_DETECT_IDS[@]}" \
     "$marker_conf" "${marker_evidence:-none}"
+  ai_detection_scan_truncated "$target_root" "$max_depth" && truncated=1
+  printf 'scan|%s|%s\n' "$max_depth" "$truncated"
   for ((i = 0; i < ${#AI_DETECT_IDS[@]}; i++)); do
     confidence="$(ai_detection_confidence "${AI_DETECT_SCORES[$i]}")"
     printf 'stack|%s|%s|%s|%s|%s\n' \
@@ -371,8 +427,13 @@ ai_detection_records() {
 
 ai_detection_report() {
   local framework_root="$1" target_root="$2"
-  local records kind a b c d e f
+  local records kind a b c d e f canonical
 
+  canonical="$(ai_detection_canonical_target "$target_root")" || {
+    ai_error "target path is not accessible: $target_root"
+    return 1
+  }
+  target_root="$canonical"
   records="$(ai_detection_records "$framework_root" "$target_root")" || return 1
   printf '[agentic-init] Project detection for %s\n' "$target_root"
   while IFS='|' read -r kind a b c d e f; do
@@ -385,6 +446,13 @@ ai_detection_report() {
         fi
         if [[ "$d" == "0" ]]; then
           printf '[agentic-init] No stack evidence found; facts remain TBD.\n'
+        fi
+        ;;
+      scan)
+        if [[ "$b" == "1" ]]; then
+          printf '[agentic-init] Workspace scan depth: %s (truncated; use --detect-depth N to widen)\n' "$a"
+        else
+          printf '[agentic-init] Workspace scan depth: %s\n' "$a"
         fi
         ;;
       stack)

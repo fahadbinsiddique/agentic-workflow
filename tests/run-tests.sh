@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # agentic-init zero-dependency test aggregator.
 # Discovers every suite under tests/*/*.sh deterministically, refuses empty
-# suites, and fails if any suite fails. --root exists for the runner self-test;
-# normal runs always use the repository that contains this script.
+# discovery and empty suites, and fails if any suite fails. --list fails closed
+# on an empty discovery set too, so it cannot report a vacuous success.
+# --root exists for the runner self-test; normal runs always use the repository
+# that contains this script.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -56,20 +58,20 @@ while IFS= read -r suite; do
   suites+=("$suite")
 done < <(find "$ROOT/tests" -type f -name '*.sh' -print 2>/dev/null | LC_ALL=C sort)
 
-if [[ "$LIST_ONLY" == "1" ]]; then
-  for suite in "${suites[@]}"; do
-    printf '%s\n' "${suite#"$ROOT"/}"
-  done
-  exit 0
-fi
-
 if ((${#suites[@]} == 0)); then
   printf 'run-tests: no test suites discovered under %s/tests/*/*.sh\n' "$ROOT" >&2
   exit 1
 fi
 
+if [[ "$LIST_ONLY" == "1" ]]; then
+  for suite in ${suites[@]+"${suites[@]}"}; do
+    printf '%s\n' "${suite#"$ROOT"/}"
+  done
+  exit 0
+fi
+
 empty=0
-for suite in "${suites[@]}"; do
+for suite in ${suites[@]+"${suites[@]}"}; do
   if [[ ! -s "$suite" ]]; then
     printf 'run-tests: empty test suite: %s\n' "${suite#"$ROOT"/}" >&2
     empty=$((empty + 1))
@@ -81,7 +83,7 @@ if ((empty > 0)); then
 fi
 
 suite_fail=0
-for suite in "${suites[@]}"; do
+for suite in ${suites[@]+"${suites[@]}"}; do
   rel="${suite#"$ROOT"/}"
   printf '\n===== %s =====\n' "$rel"
   if bash "$suite"; then

@@ -20,7 +20,7 @@ These are guardrails, not a sandbox. OpenCode's base policy allows actions that 
 
 | Agent | Mode | Access |
 | --- | --- | --- |
-| `architect` | subagent | No edits, no shell; read/search tools only |
+| `architect` | subagent | No edits, no subagents; read-only Git, `rg`, and `ls` shell allowlist |
 | `backend-engineer` | subagent | No edits; read-only Git, search, and docs-validation shell allowlist |
 | `devops-engineer` | subagent | No edits; narrow read-only Git, Docker, Kubernetes, Helm allowlist |
 | `frontend-engineer` | subagent | No edits; read-only Git, search, and docs-validation shell allowlist |

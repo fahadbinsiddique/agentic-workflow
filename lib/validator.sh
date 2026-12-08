@@ -62,7 +62,7 @@ ai_validate_framework() {
     framework/hooks/pre-commit framework/hooks/pre-push
     tests/structure/p1-structure.sh
   )
-  for file in "${required[@]}"; do
+  for file in ${required[@]+"${required[@]}"}; do
     [[ -s "$root/$file" ]] || {
       ai_error "framework file missing or empty: $file"
       rc=1
@@ -123,11 +123,21 @@ ai_install_state() {
   local target="$1"
   local state_dir="$target/.agentic"
   local manifest="$state_dir/manifest.json"
+  local extra
 
   if [[ ! -e "$state_dir" && ! -L "$state_dir" ]]; then
     printf 'not-installed\n'
   elif [[ -f "$manifest" ]]; then
     printf 'installed\n'
+  elif [[ -d "$state_dir" && ! -L "$state_dir" ]]; then
+    # A successful removal leaves only retained backups. That is a consistent
+    # not-installed state, not an unreadable installation (AEF-009).
+    extra="$(find "$state_dir" -mindepth 1 -maxdepth 1 ! -name backups -print -quit 2>/dev/null || true)"
+    if [[ -z "$extra" && -d "$state_dir/backups" ]]; then
+      printf 'not-installed\n'
+    else
+      printf 'unknown\n'
+    fi
   else
     printf 'unknown\n'
   fi

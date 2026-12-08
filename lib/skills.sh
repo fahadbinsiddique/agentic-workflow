@@ -22,7 +22,7 @@ AI_SKILLS=(
 # Print all skill IDs, one per line.
 ai_skill_entries() {
   local skill
-  for skill in "${AI_SKILLS[@]}"; do
+  for skill in ${AI_SKILLS[@]+"${AI_SKILLS[@]}"}; do
     printf '%s\n' "${skill%%|*}"
   done
 }
@@ -30,7 +30,7 @@ ai_skill_entries() {
 # Validate a skill ID exists.
 ai_skill_valid() {
   local id="$1" skill
-  for skill in "${AI_SKILLS[@]}"; do
+  for skill in ${AI_SKILLS[@]+"${AI_SKILLS[@]}"}; do
     [[ "${skill%%|*}" == "$id" ]] && return 0
   done
   return 1
@@ -40,13 +40,162 @@ ai_skill_valid() {
 # index: 1=id, 2=label, 3=description, 4=category
 ai_skill_field() {
   local id="$1" index="$2" skill
-  for skill in "${AI_SKILLS[@]}"; do
+  for skill in ${AI_SKILLS[@]+"${AI_SKILLS[@]}"}; do
     if [[ "${skill%%|*}" == "$id" ]]; then
       cut -d'|' -f "$index" <<< "$skill"
       return 0
     fi
   done
   return 1
+}
+
+# Reject a symlink in any component of a framework-relative skill path.
+ai_skill_source_path_is_plain() {
+  local root="$1" rel="$2" current rest part
+  current="$root"
+  rest="$rel"
+  while [[ -n "$rest" ]]; do
+    part="${rest%%/*}"
+    current="$current/$part"
+    [[ -L "$current" ]] && return 1
+    if [[ "$rest" == */* ]]; then rest="${rest#*/}"; else rest=""; fi
+  done
+  return 0
+}
+
+# Validate the YAML frontmatter required of every canonical SKILL.md.
+# Unknown or corrupted metadata fails closed before any target is touched.
+ai_validate_skill_metadata() {
+  local file="$1" expected_id="$2"
+  local line name="" description="" opened=0 closed=0 count=0
+  while IFS= read -r line; do
+    count=$((count + 1))
+    if (( count > 40 )); then
+      break
+    fi
+    if (( count == 1 )); then
+      [[ "$line" == "---" ]] || return 1
+      opened=1
+      continue
+    fi
+    if [[ "$line" == "---" ]]; then
+      closed=1
+      break
+    fi
+    if [[ -z "$name" && "$line" == name:* ]]; then
+      name="${line#name:}"
+      name="${name# }"
+      name="${name%"${name##*[![:space:]]}"}"
+    elif [[ -z "$description" && "$line" == description:* ]]; then
+      description="${line#description:}"
+      description="${description# }"
+      description="${description%"${description##*[![:space:]]}"}"
+    fi
+  done < "$file"
+  (( opened == 1 && closed == 1 )) || return 1
+  [[ "$name" == "$expected_id" ]] || return 1
+  [[ -n "$description" && "$description" != ">" && "$description" != "|" ]] || return 1
+  return 0
+}
+
+# Validate the canonical skill catalog against the actual source tree:
+# every catalog ID has a plain directory and regular SKILL.md, every source
+# directory is a known ID, and every SKILL.md carries valid metadata.
+ai_validate_skills() {
+  local root="$1" id dir entry base rc=0
+  local skills_root="$root/framework/skills"
+
+  while IFS= read -r id; do
+    [[ -n "$id" ]] || continue
+    if ! ai_skill_source_path_is_plain "$root" "framework/skills/$id/SKILL.md"; then
+      ai_error "skill source path contains a symlink: framework/skills/$id"
+      rc=1
+      continue
+    fi
+    dir="$skills_root/$id"
+    if [[ ! -d "$dir" ]]; then
+      ai_error "skill directory missing: framework/skills/$id"
+      rc=1
+      continue
+    fi
+    if [[ ! -f "$dir/SKILL.md" || -L "$dir/SKILL.md" || ! -s "$dir/SKILL.md" ]]; then
+      ai_error "skill metadata missing, empty, or symlinked: framework/skills/$id/SKILL.md"
+      rc=1
+      continue
+    fi
+    if ! ai_validate_skill_metadata "$dir/SKILL.md" "$id"; then
+      ai_error "skill metadata is malformed for $id (expected name: $id and a description)"
+      rc=1
+    fi
+  done < <(ai_skill_entries)
+
+  for entry in "$skills_root"/*; do
+    [[ -e "$entry" || -L "$entry" ]] || continue
+    base="${entry##*/}"
+    if [[ -L "$entry" ]]; then
+      ai_error "symlinked skill entry is not allowed: framework/skills/$base"
+      rc=1
+      continue
+    fi
+    if [[ -f "$entry" ]]; then
+      [[ "$base" == "README.md" ]] || {
+        ai_error "unexpected file in framework/skills: $base"
+        rc=1
+      }
+      continue
+    fi
+    if [[ ! -d "$entry" ]]; then
+      ai_error "unexpected entry in framework/skills: $base"
+      rc=1
+      continue
+    fi
+    ai_skill_valid "$base" || {
+      ai_error "unknown skill directory outside the canonical catalog: $base"
+      rc=1
+    }
+  done
+  return "$rc"
+}
+
+# Validate manifest skill destinations against the canonical catalog. This
+# rejects traversal-like IDs, unknown IDs, and mismatched source/destination
+# pairs before planning can record a phantom skill.
+ai_validate_skill_entries() {
+  local root="$1" manifest="$2" line src dst kind profiles render id rc=0
+  while IFS= read -r line; do
+    IFS='|' read -r src dst kind profiles render <<< "$line"
+    case "$dst" in
+      .agents/skills/README.md)
+        if [[ "$src" != "framework/skills/README.md" || "$kind" != "owned" || "$render" != "raw" ]]; then
+          ai_error "invalid skill manifest entry: $src -> $dst"
+          rc=1
+        fi
+        ;;
+      .agents/skills/*/SKILL.md)
+        id="${dst#.agents/skills/}"
+        id="${id%/SKILL.md}"
+        if [[ -z "$id" || "$id" == */* ]]; then
+          ai_error "unsafe skill destination in manifest: $dst"
+          rc=1
+          continue
+        fi
+        if ! ai_skill_valid "$id"; then
+          ai_error "unknown skill id in manifest: $id"
+          rc=1
+          continue
+        fi
+        if [[ "$src" != "framework/skills/$id/SKILL.md" || "$kind" != "owned" || "$render" != "raw" ]]; then
+          ai_error "skill manifest entry does not match the catalog: $src -> $dst"
+          rc=1
+        fi
+        ;;
+      .agents/skills/*)
+        ai_error "unexpected skill destination in manifest: $dst"
+        rc=1
+        ;;
+    esac
+  done < <(sed -n 's/.*{"entry":"\([^"]*\)".*/\1/p' "$manifest")
+  return "$rc"
 }
 
 # A CSV token may be either "id" (implicitly enabled) or "id|true|false".
@@ -96,7 +245,7 @@ ai_skill_csv_ids() {
 ai_list_skills() {
   local root="$1" skill id label description category
   printf 'Available skills (installed by core/full/enterprise profiles):\n\n'
-  for skill in "${AI_SKILLS[@]}"; do
+  for skill in ${AI_SKILLS[@]+"${AI_SKILLS[@]}"}; do
     IFS='|' read -r id label description category <<< "$skill"
     printf -- '- %s — %s\n' "$id" "$label"
     printf '    %s\n' "$description"
@@ -138,62 +287,28 @@ ai_write_skills_doc() {
       printf -- '- Enabled: %s\n\n' "$enabled"
     done < <(ai_skill_csv_records "$skills_csv")
 
-    # Contextual external integration suggestions
     printf -- '---\n\n'
-    printf '## Contextual External Integration Suggestions\n\n'
-    printf '> These are declaration-only integrations. `agentic-init` never installs them.\n'
-    printf '> Run the manual command after reviewing upstream source.\n\n'
-
-    ai_suggest_integrations_for_skills "$root" "$skills_csv"
+    printf 'External tool suggestions are never written here. Use `--list-integrations`\n'
+    printf 'to inspect declaration-only options and `--with ID` to record an explicit\n'
+    printf 'opt-in in `.agentic/INTEGRATIONS.md`.\n'
   } > "$output" || return 1
   return 0
 }
 
-# Map selected skills to relevant external integrations.
-# Output: prints suggestion lines to stdout.
-ai_suggest_integrations_for_skills() {
-  local root="$1" skills_csv="$2"
-  local skill_id id label runtime applies command risk
-  local suggestions=() has_suggestion=0
-
-  # Skill -> integration mapping
-  # We use a simple case-based mapping; each skill can suggest 0 or more integrations.
-  while IFS= read -r id; do
-    [[ -n "$id" ]] || continue
-    case "$id" in
-      backend-api|database-migration|feature-development|debugging)
-        suggestions+=("superpowers")
-        ;;
-      frontend-development)
-        suggestions+=("taste-skill" "ui-ux-pro-max")
-        ;;
-      code-review|security-audit|release-check|project-audit)
-        suggestions+=("graphify")
-        ;;
-    esac
-  done < <(ai_skill_csv_ids "$skills_csv")
-
-  # Deduplicate
-  local unique=() seen=""
-  for s in "${suggestions[@]}"; do
-    [[ ",$seen," == *",$s,"* ]] && continue
-    seen="${seen:+$seen,}$s"
-    unique+=("$s")
+# Print canonical skill IDs whose SKILL.md is actually installed as a regular
+# file. Symlinked directories/files are ignored so the funnel cannot advertise
+# phantom or redirected skills.
+ai_installed_skill_ids() {
+  local target="$1" dir id
+  local skills_dir="$target/.agents/skills"
+  [[ -d "$skills_dir" && ! -L "$skills_dir" ]] || return 0
+  for dir in "$skills_dir"/*; do
+    [[ -d "$dir" && ! -L "$dir" ]] || continue
+    [[ -f "$dir/SKILL.md" && ! -L "$dir/SKILL.md" ]] || continue
+    id="${dir##*/}"
+    ai_skill_valid "$id" && printf '%s\n' "$id"
   done
-
-  # Print suggestions
-  for id in "${unique[@]}"; do
-    label="$(ai_integration_field "$root" "$id" 2)"
-    runtime="$(ai_integration_field "$root" "$id" 3)"
-    applies="$(ai_integration_field "$root" "$id" 4)"
-    command="$(ai_integration_field "$root" "$id" 5)"
-    risk="$(ai_integration_field "$root" "$id" 6)"
-    printf '### %s — %s\n\n' "$id" "$label"
-    printf -- '- Runtime: %s\n' "$runtime"
-    printf -- '- Applies to: %s\n' "$applies"
-    printf -- '- Manual install: `%s`\n' "$command"
-    printf -- '- Safety note: %s\n\n' "$risk"
-  done
+  return 0
 }
 
 # Interactive skill activation funnel.
@@ -205,26 +320,38 @@ ai_activate_skills_funnel() {
   local skill id label description category current_enabled choice new_enabled
   local updated_skills=() all_skills=() skills_csv=""
 
-  # Read current skills from manifest (if installed)
-  if [[ -f "$target/.agentic/manifest.json" ]]; then
-    while IFS= read -r line; do
-      IFS='|' read -r id enabled <<< "$line"
-      all_skills+=("$id|$enabled")
-    done < <(ai_manifest_skills "$target")
+  # Activation requires an installed manifest. An advisory document written
+  # without installed SKILL.md files would describe skills the target does not
+  # have (AEF-015/AEF-009).
+  if [[ ! -f "$target/.agentic/manifest.json" ]]; then
+    ai_error "no installed manifest at $target; install the framework before activating skills"
+    return 1
   fi
 
-  # If no skills in manifest, default to all known skills (enabled)
+  # Read current skills from the manifest and keep only those whose SKILL.md is
+  # actually present as a regular, non-symlinked file.
+  local installed_lookup="" installed_id
+  while IFS= read -r installed_id; do
+    [[ -n "$installed_id" ]] || continue
+    installed_lookup="${installed_lookup:+$installed_lookup,}$installed_id"
+  done < <(ai_installed_skill_ids "$target")
+  installed_lookup=",$installed_lookup,"
+
+  while IFS='|' read -r id current_enabled; do
+    [[ -n "$id" ]] || continue
+    [[ "$installed_lookup" == *",$id,"* ]] || continue
+    all_skills+=("$id|$current_enabled")
+  done < <(ai_manifest_skills "$target")
+
   if [[ ${#all_skills[@]} -eq 0 ]]; then
-    for skill in "${AI_SKILLS[@]}"; do
-      id="${skill%%|*}"
-      all_skills+=("$id|true")
-    done
+    printf 'No installed skills were found in %s; nothing to activate.\n' "$target"
+    return 0
   fi
 
   printf '\n=== Skill Activation Funnel ===\n'
   printf 'For each skill, choose: [E]nable, [D]isable, [S]kip (keep current), [Q]uit\n\n'
 
-  for skill_entry in "${all_skills[@]}"; do
+  for skill_entry in ${all_skills[@]+"${all_skills[@]}"}; do
     IFS='|' read -r id current_enabled <<< "$skill_entry"
     label="$(ai_skill_field "$id" 2)"
     description="$(ai_skill_field "$id" 3)"
@@ -234,29 +361,6 @@ ai_activate_skills_funnel() {
     printf '  %s\n' "$description"
     printf '  Category: %s\n' "$category"
     printf '  Current: %s\n' "$([ "$current_enabled" = "true" ] && echo "enabled" || echo "disabled")"
-
-    # Show contextual integration suggestions for this skill
-    local suggestions=()
-    case "$id" in
-      backend-api|database-migration|feature-development|debugging)
-        suggestions=("superpowers")
-        ;;
-      frontend-development)
-        suggestions=("taste-skill" "ui-ux-pro-max")
-        ;;
-      code-review|security-audit|release-check|project-audit)
-        suggestions=("graphify")
-        ;;
-    esac
-    if [[ ${#suggestions[@]} -gt 0 ]]; then
-      printf '  Suggested integrations: '
-      local s
-      for s in "${suggestions[@]}"; do
-        local ilabel="$(ai_integration_field "$root" "$s" 2)"
-        printf '%s (%s) ' "$s" "$ilabel"
-      done
-      printf '\n'
-    fi
 
     while true; do
       printf '  Choice [E/D/S/Q]: '
@@ -283,13 +387,7 @@ ai_activate_skills_funnel() {
   done
 
   ai_write_skills_doc "$target" "$root" "$skills_csv" || return 1
-
-  if [[ -f "$target/.agentic/manifest.json" ]]; then
-    ai_manifest_update_skill_states "$target" "${updated_skills[@]}" || return 1
-    printf 'Skill activation complete. Updated .agentic/manifest.json and .agentic/SKILLS.md\n\n'
-  else
-    printf 'Skill activation complete. Wrote advisory .agentic/SKILLS.md\n'
-    printf 'No installed manifest was found; enable/disable state cannot be persisted until installation.\n\n'
-  fi
+  ai_manifest_update_skill_states "$target" ${updated_skills[@]+"${updated_skills[@]}"} || return 1
+  printf 'Skill activation complete. Updated .agentic/manifest.json and .agentic/SKILLS.md\n\n'
   return 0
 }

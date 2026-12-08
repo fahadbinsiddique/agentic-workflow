@@ -62,7 +62,8 @@ ai_validate_profiles() {
   local root="$1" inventory="$2" id file entries line line2 fields
   local src dst kind profiles render psrc pdst pkind prender
   local member found seen rc=0
-  local -a inventory_entries=() profile_entries=()
+  local adapters_line adapter declared_adapters expected_adapters adapter_seen
+  local -a inventory_entries=() profile_entries=() adapter_entries=() profile_adapters=()
 
   while IFS= read -r line; do
     inventory_entries+=("$line")
@@ -95,6 +96,57 @@ ai_validate_profiles() {
       rc=1
       continue
     fi
+
+    # The `adapters` array is metadata, not documentation: it must name
+    # exactly the adapter source trees represented in this profile. Empty
+    # profiles must declare an empty array; full/enterprise must match their
+    # adapter entries. This keeps the metadata from silently drifting.
+    adapter_entries=()
+    profile_adapters=()
+    if ! grep -q '^  "adapters": \[.*\],$' "$file"; then
+      ai_error "profile adapters metadata malformed: profiles/$id.json"
+      rc=1
+    else
+      adapters_line="$(sed -n 's/^  "adapters": \[\(.*\)\],$/\1/p' "$file")"
+      adapter_seen=""
+      while IFS= read -r adapter; do
+        adapter="${adapter#"${adapter%%[![:space:]]*}"}"
+        adapter="${adapter%"${adapter##*[![:space:]]}"}"
+        adapter="${adapter#\"}"
+        adapter="${adapter%\"}"
+        [[ -n "$adapter" ]] || continue
+        case "$adapter" in
+          claude-code|kilo-code|opencode) ;;
+          *)
+            ai_error "unknown profile adapter in $id: $adapter"
+            rc=1
+            ;;
+        esac
+        if grep -qFx -- "$adapter" <<< "$adapter_seen"; then
+          ai_error "duplicate profile adapter in $id: $adapter"
+          rc=1
+        fi
+        adapter_seen+="$adapter"$'\n'
+        adapter_entries+=("$adapter")
+      done < <(printf '%s\n' "$adapters_line" | tr ',' '\n')
+    fi
+    while IFS= read -r line; do
+      case "$line" in
+        adapters/*/*)
+          adapter="${line#adapters/}"
+          profile_adapters+=("${adapter%%/*}")
+          ;;
+      esac
+    done <<< "$entries"
+    declared_adapters="$(printf '%s\n' ${adapter_entries[@]+"${adapter_entries[@]}"} \
+      | sed '/^$/d' | LC_ALL=C sort -u)"
+    expected_adapters="$(printf '%s\n' ${profile_adapters[@]+"${profile_adapters[@]}"} \
+      | sed '/^$/d' | LC_ALL=C sort -u)"
+    if [[ "$declared_adapters" != "$expected_adapters" ]]; then
+      ai_error "profile $id adapters metadata disagrees with its entries"
+      rc=1
+    fi
+
     profile_entries=()
     seen=""
     while IFS= read -r line; do
@@ -132,12 +184,12 @@ ai_validate_profiles() {
 
     # Every inventory entry assigned to this profile must appear, and every
     # profile entry must be assigned to this profile in the inventory.
-    for line in "${inventory_entries[@]}"; do
+    for line in ${inventory_entries[@]+"${inventory_entries[@]}"}; do
       IFS='|' read -r src dst kind profiles render <<< "$line"
       member=0
       case ",$profiles," in *",$id,"*) member=1 ;; esac
       found=0
-      for line2 in "${profile_entries[@]}"; do
+      for line2 in ${profile_entries[@]+"${profile_entries[@]}"}; do
         IFS='|' read -r psrc pdst pkind prender <<< "$line2"
         [[ "$pdst" == "$dst" ]] || continue
         found=1

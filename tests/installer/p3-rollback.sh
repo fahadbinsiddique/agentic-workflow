@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT" || exit 1
 # shellcheck source=../test-lib.sh
 source tests/test-lib.sh
-for lib in common validator profiles backup manifest render merge hooks integrations journal installer; do
+for lib in common validator profiles backup manifest render merge hooks integrations journal installer skills; do
   # shellcheck source=/dev/null
   source "lib/$lib.sh"
 done
@@ -101,7 +101,7 @@ t_true "backup rollback plan builds" \
 idx=0
 seen_first=0
 fail_index=""
-for rec in "${AI_PLAN[@]}"; do
+for rec in ${AI_PLAN[@]+"${AI_PLAN[@]}"}; do
   IFS='|' read -r action _ <<< "$rec"
   [[ "$action" == "INTEGRATION" ]] && continue
   idx=$((idx + 1))

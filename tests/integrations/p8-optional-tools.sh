@@ -41,7 +41,7 @@ output_has "declaration only; never auto-installed" \
   "listing says integrations are declaration only" "$(cat "$LIST")"
 output_has "Opt in with: agentic-init --with <id>" \
   "listing gives explicit opt-in syntax" "$(cat "$LIST")"
-for id in "${IDS[@]}"; do
+for id in ${IDS[@]+"${IDS[@]}"}; do
   output_has "- $id —" "listing includes $id" "$(cat "$LIST")"
 done
 
@@ -54,15 +54,15 @@ for tool in uv pip pip3 npx npm node python python3 uipro graphify; do
   chmod +x "$TMP_BASE/shim/$tool"
 done
 TOOL_ARGS=()
-for id in "${IDS[@]}"; do TOOL_ARGS+=(--with "$id"); done
+for id in ${IDS[@]+"${IDS[@]}"}; do TOOL_ARGS+=(--with "$id"); done
 t_status 0 "install accepts all four opt-ins" \
-  env PATH="$TMP_BASE/shim:$PATH" "$CLI" "$TARGET" --no-hooks "${TOOL_ARGS[@]}"
+  env PATH="$TMP_BASE/shim:$PATH" "$CLI" "$TARGET" --no-hooks ${TOOL_ARGS[@]+"${TOOL_ARGS[@]}"}
 if [[ -e "$TMP_BASE/tool.log" ]]; then
   t_fail "no optional tool is executed (log: $(cat "$TMP_BASE/tool.log"))"
 else
   t_pass "no optional tool is executed"
 fi
-for id in "${IDS[@]}"; do
+for id in ${IDS[@]+"${IDS[@]}"}; do
   output_has "\"integration\":\"$id\"" \
     "manifest records $id" "$(cat "$TARGET/.agentic/manifest.json")"
   output_has "## $id —" \
@@ -77,7 +77,7 @@ output_has "never grants permission to install or" \
 
 # --- The opt-ins never leak into canonical instruction or quality files. ---
 CANONICAL_OUTPUT="$(cat "$TARGET/AGENTS.md" "$TARGET/docs/TASKS.md" "$TARGET/.agent/quality.conf")"
-for id in "${IDS[@]}"; do
+for id in ${IDS[@]+"${IDS[@]}"}; do
   output_lacks "$id" "$id is absent from canonical files" "$CANONICAL_OUTPUT"
 done
 output_lacks "uipro" "uipro is absent from canonical files" "$CANONICAL_OUTPUT"

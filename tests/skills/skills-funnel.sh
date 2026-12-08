@@ -17,7 +17,7 @@ TMP_DIRS=()
 cleanup() {
   local dir
   if ((${#TMP_DIRS[@]} > 0)); then
-    for dir in "${TMP_DIRS[@]}"; do
+    for dir in ${TMP_DIRS[@]+"${TMP_DIRS[@]}"}; do
       [[ -n "$dir" ]] && rm -rf "$dir"
     done
   fi
@@ -143,6 +143,134 @@ test_skills_install() {
   [[ -f "$target/.agents/skills/debugging/SKILL.md" ]] && pass_test "debugging SKILL.md installed" || fail_test "debugging SKILL.md not installed"
   [[ ! -f "$target/.agents/skills/code-review/SKILL.md" ]] && pass_test "code-review not installed" || fail_test "code-review should not be installed"
   [[ -f "$target/.agentic/SKILLS.md" ]] && pass_test "SKILLS.md created" || fail_test "SKILLS.md not created"
+  local skills_doc needle
+  skills_doc="$(cat "$target/.agentic/SKILLS.md" 2>/dev/null)"
+  assert_contains "$skills_doc" '--with ID' "SKILLS.md points to explicit --with opt-in"
+  assert_contains "$skills_doc" 'INTEGRATIONS.md' "SKILLS.md names the integration advisory file"
+  for needle in superpowers graphify taste-skill ui-ux-pro-max "Manual install" "Suggested integrations"; do
+    if [[ "$skills_doc" == *"$needle"* ]]; then
+      fail_test "SKILLS.md leaks external suggestion: $needle"
+    else
+      pass_test "SKILLS.md omits external suggestion: $needle"
+    fi
+  done
+  if [[ -f "$target/.agentic/INTEGRATIONS.md" ]]; then
+    fail_test "install without --with must not create INTEGRATIONS.md"
+  else
+    pass_test "install without --with creates no integration advisory"
+  fi
+}
+
+test_minimal_skills_rejected() {
+  echo "Testing minimal profile rejects --skills..."
+  local target out rc manifest_before
+  target="$(tmp_target)"
+  set +e
+  out="$(run_limited "$BIN" "$target" --minimal --skills backend-api 2>&1)"
+  rc=$?
+  set -e
+  if [[ "$rc" -eq 6 ]]; then
+    pass_test "minimal + --skills exits with validation code 6"
+  else
+    fail_test "minimal + --skills expected exit 6, got $rc"
+  fi
+  assert_contains "$out" "does not install skill" "minimal + --skills names the missing profile entry"
+  if [[ ! -e "$target/.agentic/manifest.json" && ! -e "$target/.agentic/SKILLS.md" ]]; then
+    pass_test "minimal + --skills creates no phantom state"
+  else
+    fail_test "minimal + --skills created phantom state"
+  fi
+
+  target="$(tmp_target)"
+  assert_exit 0 "clean minimal install" "$BIN" "$target" --minimal --no-hooks
+  manifest_before="$(cksum < "$target/.agentic/manifest.json")"
+  set +e
+  out="$(run_limited "$BIN" "$target" --update --skills backend-api 2>&1)"
+  rc=$?
+  set -e
+  if [[ "$rc" -eq 6 ]]; then
+    pass_test "minimal update + --skills exits with validation code 6"
+  else
+    fail_test "minimal update + --skills expected exit 6, got $rc"
+  fi
+  assert_contains "$out" "does not install skill" "minimal update names the phantom skill"
+  if [[ "$manifest_before" == "$(cksum < "$target/.agentic/manifest.json")" ]]; then
+    pass_test "rejected update leaves the minimal manifest unchanged"
+  else
+    fail_test "rejected update changed the minimal manifest"
+  fi
+  if [[ ! -e "$target/.agentic/SKILLS.md" ]]; then
+    pass_test "rejected update writes no SKILLS.md"
+  else
+    fail_test "rejected update wrote SKILLS.md"
+  fi
+}
+
+test_implicit_downgrade_drops_skills() {
+  echo "Testing profile downgrade drops carried skills..."
+  local target
+  target="$(tmp_target)"
+  assert_exit 0 "core install before downgrade" "$BIN" "$target" --core --no-hooks
+  if [[ -f "$target/.agents/skills/backend-api/SKILL.md" ]]; then
+    pass_test "core install includes a skill"
+  else
+    fail_test "core install is missing a skill"
+  fi
+  assert_exit 0 "core to minimal update succeeds without --skills" \
+    "$BIN" "$target" --update --minimal --no-hooks
+  if grep -q '"profile": "minimal"' "$target/.agentic/manifest.json"; then
+    pass_test "implicit downgrade records the minimal profile"
+  else
+    fail_test "implicit downgrade did not record the minimal profile"
+  fi
+  if [[ ! -e "$target/.agents/skills/backend-api/SKILL.md" ]]; then
+    pass_test "implicit downgrade removes carried skills"
+  else
+    fail_test "implicit downgrade left a carried skill installed"
+  fi
+  if [[ ! -e "$target/.agentic/SKILLS.md" ]]; then
+    pass_test "implicit downgrade removes stale SKILLS.md"
+  else
+    fail_test "implicit downgrade left stale SKILLS.md"
+  fi
+}
+
+test_activate_without_installed_skills() {  echo "Testing activation with no installed skills..."
+  local target before after out rc transcript work
+  target="$(tmp_target)"
+  assert_exit 0 "minimal install without skills" "$BIN" "$target" --minimal --no-hooks
+  if ! script_supports_pty; then
+    printf '  SKIP: script(1) with -qec unavailable; empty-funnel case not verified\n'
+    return
+  fi
+  work="$(mktemp -d "${TMPDIR:-/tmp}/agentic-skills-empty.XXXXXX")" || return 1
+  TMP_DIRS+=("$work")
+  transcript="$work/funnel.log"
+  printf 'e\n' > "$work/funnel.in"
+  before="$(t_snapshot_tree "$target")"
+  set +e
+  run_limited script -qec "$BIN $target --activate-skills" /dev/null \
+    < "$work/funnel.in" > "$transcript" 2>&1
+  rc=$?
+  set -e
+  if [[ "$rc" -eq 0 ]]; then
+    pass_test "funnel exits 0 when no skills are installed"
+  else
+    fail_test "empty funnel expected exit 0, got $rc"
+  fi
+  assert_contains "$(cat "$transcript")" "No installed skills were found" \
+    "funnel reports that no skills are installed"
+  if [[ ! -e "$target/.agentic/SKILLS.md" ]]; then
+    pass_test "empty funnel does not invent catalog SKILLS.md entries"
+  else
+    fail_test "empty funnel wrote a phantom SKILLS.md"
+  fi
+  after="$(t_snapshot_tree "$target")"
+  if [[ "$before" == "$after" ]]; then
+    pass_test "empty funnel leaves the target unchanged"
+  else
+    fail_test "empty funnel mutated the target"
+  fi
 }
 
 test_skills_update() {
@@ -330,6 +458,12 @@ main() {
   test_activate_skills_quit
   echo
   test_invalid_skill
+  echo
+  test_minimal_skills_rejected
+  echo
+  test_implicit_downgrade_drops_skills
+  echo
+  test_activate_without_installed_skills
   echo
   test_duplicate_skill
   echo

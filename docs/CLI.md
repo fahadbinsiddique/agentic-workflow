@@ -1,6 +1,8 @@
 # CLI Reference (public)
 
-Invoke the CLI from the framework checkout with `bash bin/agentic-init [TARGET] [OPTIONS]`. `TARGET` defaults to `.` and must already be a readable, writable directory. Flags may appear before or after the target; `--` makes all remaining arguments a target path.
+Invoke the CLI from the framework checkout with `bash bin/agentic-init [TARGET] [OPTIONS]`. `TARGET` defaults to `.` and must already be a readable, writable directory; `--target PATH` is an equivalent explicit form. Flags may appear before or after the target; `--` makes all remaining arguments a target path.
+
+Missing option values, empty or whitespace-only targets, duplicate targets, and unknown flag-like arguments are usage errors (`2`) before any filesystem action. `--help` and `--version` exit as soon as they are parsed; later arguments are ignored. Arguments before them are parsed, but post-parse checks such as profile resolution do not run.
 
 ## Actions
 
@@ -12,25 +14,27 @@ Invoke the CLI from the framework checkout with `bash bin/agentic-init [TARGET] 
 | `--status [TARGET]` | Report installed version, profile, and file/hook/integration/skill counts, exit `0` or `4`. |
 | `--detect [TARGET]` | Print read-only stack/workspace evidence, exit `0`, `2`, `4`, or `6`. It never writes or selects a stack. |
 | `--list-integrations` | List optional tools and their manual commands, exit `0`. |
-| `--list-skills` | List installed skills with activation conditions, exit `0`. |
-| `--activate-skills [TARGET]` | Interactive skill selection funnel (enable/disable/skip). Non-interactive fallback: lists skills and exits `0`. |
+| `--list-skills` | List available skills and selection usage, exit `0`. |
+| `--activate-skills [TARGET]` | Interactive skill selection funnel (enable/disable/skip). Requires a valid target before either the interactive or non-interactive path. Non-interactive fallback: lists skills and exits `0` without writing. |
 | `TARGET` (default action) | Install the selected profile. |
 | `--update` | Refresh an installation, preserving recorded profile, integration, and skill declarations unless changed explicitly. |
 | `--remove` | Plan, back up, and remove the recorded installation. |
 | `--recover [TARGET]` | Reverse an interrupted install recorded in `.agentic/TRANSACTION`, or clear a journal whose manifest digest proves the commit completed. |
 
-Exactly one action is allowed. Combining actions, or adding an install modifier to an inspection action, is a usage error (`2`).
+Exactly one action is allowed. Combining actions, adding an install modifier to an inspection action, or adding an install modifier to `--recover`, is a usage error (`2`). Install modifiers include profile selectors, `--dry-run`, `--force`, `--with`, `--skills`, `--clear-integrations`, and `--no-hooks`.
 
 ## Options
 
 | Option | Effect |
 | --- | --- |
+| `--target PATH` | Operate on `PATH`; equivalent to the positional `TARGET`. |
 | `--minimal`, `--core`, `--full`, `--enterprise` | Select a profile. `core` is the default. |
 | `--profile NAME` | Select a profile by registry name. |
 | `--dry-run` | Print the full plan without writing. For update/remove it is the same plan a real run applies. |
 | `--force` | Back up and replace conflicting owned files. Never bypasses hard conflicts. |
 | `--with ID` | Record an explicit opt-in for a declaration-only integration; repeatable. |
-| `--skills ID1,ID2...` | Select specific skills to install (comma-separated, repeatable). Default: all skills for the profile. |
+| `--skills ID1,ID2...` | Select specific skills to install (comma-separated, repeatable). Empty IDs and duplicates are usage errors. Default: all skills for the profile. |
+| `--detect-depth N` | With `--detect`, scan workspaces up to depth `N` (default `4`). Positive integer only. |
 | `--clear-integrations` | Remove all recorded integration declarations and the advisory note. |
 | `--no-hooks` | Skip hook installation/chaining; existing hook records are carried forward for later removal. |
 | `--` | Treat remaining arguments as the target path, including dash-prefixed relative names. |
@@ -43,7 +47,7 @@ Integration and skill declarations are sticky across updates. Use `--clear-integ
 | --- | --- | --- |
 | `0` | OK | Completed successfully. |
 | `1` | ERROR | General error or a failed apply that was rolled back. |
-| `2` | USAGE | Bad option, profile, integration, conflicting flags, or multiple targets. |
+| `2` | USAGE | Bad option, profile, integration, missing option value, empty/whitespace target, conflicting flags, or multiple targets. |
 | `3` | NOT IMPLEMENTED | Reserved; unused in the current release. |
 | `4` | PREFLIGHT | Invalid target or missing required installation state. |
 | `5` | CONFLICT | Unresolved file/hook conflict; no conflicting write was performed. |
@@ -51,7 +55,7 @@ Integration and skill declarations are sticky across updates. Use `--clear-integ
 
 ## Detection
 
-`--detect` reads `config/detection.json` and reports weighted evidence, confidence, workspaces, and generated-directory pruning. Explicit rules cover `node`, `python`, `php`, `go`, `rust`, `ruby`, `dotnet`, `jvm`, `infra`, `scripts`, `nextjs`, `react`, `django`, `drf`, `fastapi`, `express`, `postgres`, and `redis`. It never chooses a profile, installs a runtime, or writes to the target. Missing facts remain `TBD`.
+`--detect` reads `config/detection.json` and reports weighted evidence, confidence, workspaces, and generated-directory pruning. Explicit rules cover `node`, `python`, `php`, `go`, `rust`, `ruby`, `dotnet`, `jvm`, `infra`, `scripts`, `nextjs`, `react`, `django`, `drf`, `fastapi`, `express`, `postgres`, and `redis`. Content hints are matched structurally (JSON keys, TOML tables, dependency lines), not as prose. Symlinked targets are canonicalized before scanning. Workspace confidence uses the strongest rule in that directory rather than a sum, so weak collocated evidence is not overstated. The report prints the scan depth; `--detect-depth N` or `AI_DETECT_MAX_DEPTH` changes it, and the depth line says when deeper workspaces were truncated. It never chooses a profile, installs a runtime, or writes to the target. Missing facts remain `TBD`.
 
 ## Hooks and integrations
 
@@ -65,6 +69,6 @@ Before the first target mutation, an install records a persistent reverse plan i
 
 ## Skills
 
-Nine skills are installed by `core`, `full`, and `enterprise` profiles: `backend-api`, `code-review`, `database-migration`, `debugging`, `feature-development`, `frontend-development`, `project-audit`, `release-check`, `security-audit`. Use `--list-skills` to see activation conditions. Filter with `--skills backend-api,debugging` to install a subset. Use `--activate-skills` for an interactive funnel that writes `.agentic/SKILLS.md` with contextual external integration suggestions and records each skill's `enabled` state in the installed manifest immediately. A later `--update` preserves those states. Skills are advisory; they do not modify `AGENTS.md`, hooks, or quality gates.
+Nine skills are installed by `core`, `full`, and `enterprise` profiles: `backend-api`, `code-review`, `database-migration`, `debugging`, `feature-development`, `frontend-development`, `project-audit`, `release-check`, `security-audit`. Use `--list-skills` to see the available skills and selection usage. Filter with `--skills backend-api,debugging` to install a subset. Use `--activate-skills` for an interactive enable/disable/skip funnel that records each installed skill's `enabled` state in `.agentic/SKILLS.md` and the installed manifest immediately; a later `--update` preserves those states. The advisory file describes only installed skills and never suggests or installs external tools. Optional external tools use the separate `--with ID` declaration and `.agentic/INTEGRATIONS.md`; the CLI never downloads, installs, executes, or wires them in. Skills are advisory; they do not modify `AGENTS.md`, hooks, or quality gates.
 
 For deeper behavior details, see `framework/docs/CLI_REFERENCE.md` in the checkout; it is installed into targets by the `core`, `full`, and `enterprise` profiles.

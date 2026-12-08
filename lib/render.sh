@@ -36,33 +36,43 @@ ai_render_init_context() {
   [[ -n "$AI_CTX_HEAD" ]] || AI_CTX_HEAD="TBD"
 }
 
+# Map one template placeholder to its context value. A case statement avoids
+# Bash 4 associative arrays so rendering works on Bash 3.2.
+ai_render_value() {
+  case "$1" in
+    PROJECT_NAME)        printf '%s' "$AI_CTX_PROJECT_NAME" ;;
+    FRAMEWORK_VERSION)   printf '%s' "$AI_CTX_VERSION" ;;
+    INSTALL_DATE)        printf '%s' "$AI_CTX_INSTALL_DATE" ;;
+    DATE)                printf '%s' "$AI_CTX_DATE" ;;
+    PROJECT_DESCRIPTION) printf '%s' "$AI_CTX_PROJECT_DESCRIPTION" ;;
+    PROJECT_STATUS)      printf '%s' "$AI_CTX_PROJECT_STATUS" ;;
+    APPLICATION_STATE)   printf '%s' "$AI_CTX_APPLICATION_STATE" ;;
+    TECH_STACK)          printf '%s' "$AI_CTX_TECH_STACK" ;;
+    REQUIREMENTS_STATE)  printf '%s' "$AI_CTX_REQUIREMENTS_STATE" ;;
+    REPOSITORY_STATE)    printf '%s' "$AI_CTX_REPOSITORY_STATE" ;;
+    CI_SYSTEM)           printf '%s' "$AI_CTX_CI_SYSTEM" ;;
+    CI_STATUS)           printf '%s' "$AI_CTX_CI_STATUS" ;;
+    BRANCH)              printf '%s' "$AI_CTX_BRANCH" ;;
+    HEAD)                printf '%s' "$AI_CTX_HEAD" ;;
+    TASK_ID)             printf '%s' "$AI_CTX_TASK_ID" ;;
+    TITLE)               printf '%s' "$AI_CTX_TITLE" ;;
+    TYPE)                printf '%s' "$AI_CTX_TYPE" ;;
+    *) return 1 ;;
+  esac
+}
+
 # Render to stdout. Uses parameter expansion so '&', '\' and '|' in a value
 # are literal, unlike sed replacement text.
 ai_render_stream() {
   local src="$1"
   local line key value
-  declare -A values=(
-    [PROJECT_NAME]="$AI_CTX_PROJECT_NAME"
-    [FRAMEWORK_VERSION]="$AI_CTX_VERSION"
-    [INSTALL_DATE]="$AI_CTX_INSTALL_DATE"
-    [DATE]="$AI_CTX_DATE"
-    [PROJECT_DESCRIPTION]="$AI_CTX_PROJECT_DESCRIPTION"
-    [PROJECT_STATUS]="$AI_CTX_PROJECT_STATUS"
-    [APPLICATION_STATE]="$AI_CTX_APPLICATION_STATE"
-    [TECH_STACK]="$AI_CTX_TECH_STACK"
-    [REQUIREMENTS_STATE]="$AI_CTX_REQUIREMENTS_STATE"
-    [REPOSITORY_STATE]="$AI_CTX_REPOSITORY_STATE"
-    [CI_SYSTEM]="$AI_CTX_CI_SYSTEM"
-    [CI_STATUS]="$AI_CTX_CI_STATUS"
-    [BRANCH]="$AI_CTX_BRANCH"
-    [HEAD]="$AI_CTX_HEAD"
-    [TASK_ID]="$AI_CTX_TASK_ID"
-    [TITLE]="$AI_CTX_TITLE"
-    [TYPE]="$AI_CTX_TYPE"
-  )
+  local keys=(PROJECT_NAME FRAMEWORK_VERSION INSTALL_DATE DATE \
+    PROJECT_DESCRIPTION PROJECT_STATUS APPLICATION_STATE TECH_STACK \
+    REQUIREMENTS_STATE REPOSITORY_STATE CI_SYSTEM CI_STATUS BRANCH HEAD \
+    TASK_ID TITLE TYPE)
   while IFS= read -r line || [[ -n "$line" ]]; do
-    for key in "${!values[@]}"; do
-      value="${values[$key]}"
+    for key in ${keys[@]+"${keys[@]}"}; do
+      value="$(ai_render_value "$key")" || continue
       line="${line//\{\{$key\}\}/$value}"
     done
     printf '%s\n' "$line"

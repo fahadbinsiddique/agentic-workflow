@@ -46,8 +46,9 @@ Inspection:
   --check              Validate the framework source tree and manifests
   --status             Report the installation state of TARGET
   --detect             Report read-only stack/workspace evidence with confidence
+  --detect-depth N     Limit workspace scan depth for --detect (default 4)
   --list-integrations  List optional external skills/tools (declaration only)
-  --list-skills        List installed skills with activation conditions
+  --list-skills        List available skills and selection usage
   --activate-skills    Interactive skill selection funnel (enables/disables)
 
 Mutating actions:
@@ -57,6 +58,7 @@ Mutating actions:
   --recover            Recover an interrupted install from its transaction journal
 
 Options:
+  --target PATH        Operate on PATH (same as positional TARGET)
   --core               Core profile (default)
   --minimal            Minimal profile
   --full               Full profile
@@ -75,19 +77,106 @@ External tools are never downloaded, installed, or executed. --with only
 records an explicit declaration and an advisory note. --skills filters
 the installed skill set; default is all skills for the profile.
 
+--help and --version exit as soon as they are parsed; later arguments are
+ignored. Arguments before them are parsed, but post-parse checks such as
+profile resolution do not run.
+
 Exit codes:
   0 success      1 general error   2 usage error    3 not implemented
   4 preflight     5 conflict       6 validation
 EOF
 }
 
-set_target() {
-  if [[ "$TARGET_SET" == "1" ]]; then
-    ai_error "multiple target paths provided: '$TARGET' and '$1'"
+is_blank() {
+  local value="$1"
+  [[ -z "$value" || "$value" != *[![:space:]]* ]]
+}
+
+require_value() {
+  local option="$1" value="${2-}" detail="${3:-a value}"
+  if is_blank "$value" || [[ "$value" == -* ]]; then
+    ai_error "$option requires $detail"
     exit "$AI_EXIT_USAGE"
   fi
-  TARGET="$1"
+}
+
+trim_whitespace() {
+  local value="$1"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  printf '%s' "$value"
+}
+
+set_target() {
+  local candidate="$1"
+  if is_blank "$candidate"; then
+    ai_error "target path must not be empty or whitespace-only"
+    exit "$AI_EXIT_USAGE"
+  fi
+  if [[ "$TARGET_SET" == "1" ]]; then
+    ai_error "multiple target paths provided: '$TARGET' and '$candidate'"
+    exit "$AI_EXIT_USAGE"
+  fi
+  while [[ "$candidate" != "/" && "$candidate" == */ ]]; do
+    candidate="${candidate%/}"
+  done
+  TARGET="$candidate"
   TARGET_SET=1
+}
+
+action_flag() {
+  case "$1" in
+    check)             printf '%s' '--check' ;;
+    status)            printf '%s' '--status' ;;
+    detect)            printf '%s' '--detect' ;;
+    integrations)      printf '%s' '--list-integrations' ;;
+    skills)            printf '%s' '--list-skills' ;;
+    activate-skills)   printf '%s' '--activate-skills' ;;
+    update)            printf '%s' '--update' ;;
+    remove)            printf '%s' '--remove' ;;
+    recover)           printf '%s' '--recover' ;;
+    install)           printf '%s' 'install' ;;
+  esac
+}
+
+# Distinguish soft conflicts (which --force can back up and replace) from hard
+# conflicts (which --force must never bypass). A dry-run must not claim that
+# --force would clear a conflict that a real apply would still refuse.
+warn_dry_run_conflicts() {
+  local action="$1" hard soft
+  hard="$(ai_count_action CONFLICT_HARD)"
+  soft="$(ai_count_action CONFLICT)"
+  if ((hard > 0)); then
+    ai_warn "hard conflicts detected ($hard); $action would exit 5 and --force cannot bypass them"
+  elif ((soft > 0)); then
+    if [[ "$FORCE" == "1" ]]; then
+      ai_warn "conflicts remain that --force cannot resolve ($soft); $action would exit 5"
+    else
+      ai_warn "conflicts detected ($soft); $action would exit 5 without --force"
+    fi
+  fi
+}
+
+parse_skills_value() {
+  local csv="$1" old_ifs="$IFS" id
+  local -a ids
+  # read -a splits on commas without pathname expansion, so a glob-like token
+  # reaches validation as a literal skill id instead of expanding to files.
+  # It drops a trailing empty field, so reject empty CSV positions explicitly.
+  if [[ "$csv" == ,* || "$csv" == *, || "$csv" == *,,* ]]; then
+    ai_error "--skills contains an empty skill id"
+    exit "$AI_EXIT_USAGE"
+  fi
+  IFS=',' read -r -a ids <<< "$csv"
+  IFS="$old_ifs"
+  for id in ${ids[@]+"${ids[@]}"}; do
+    id="$(trim_whitespace "$id")"
+    if [[ -z "$id" ]]; then
+      ai_error "--skills contains an empty skill id"
+      exit "$AI_EXIT_USAGE"
+    fi
+    add_skill "$id"
+  done
 }
 
 ACTION=""
@@ -96,12 +185,15 @@ TARGET="."
 TARGET_SET=0
 PROFILE="core"
 PROFILE_EXPLICIT=0
+PROFILE_FLAG=""
 DRY_RUN=0
 FORCE=0
 HOOKS_ENABLED=1
 INTEGRATIONS_CSV=""
 CLEAR_INTEGRATIONS=0
 SKILLS_CSV=""
+SKILLS_EXPLICIT=0
+DETECT_DEPTH=""
 
 add_integration() {
   local id="$1"
@@ -159,6 +251,15 @@ while (($#)); do
     --check)      set_action check; shift ;;
     --status)     set_action status; shift ;;
     --detect)     set_action detect; shift ;;
+    --detect-depth)
+      require_value "$1" "${2-}" "a positive integer"
+      if [[ ! "$2" =~ ^[1-9][0-9]*$ ]]; then
+        ai_error "--detect-depth requires a positive integer"
+        exit "$AI_EXIT_USAGE"
+      fi
+      DETECT_DEPTH="$2"
+      shift 2
+      ;;
     --list-integrations) set_action integrations; shift ;;
     --list-skills)     set_action skills; shift ;;
     --activate-skills) set_action activate-skills; shift ;;
@@ -169,39 +270,30 @@ while (($#)); do
     --force)      FORCE=1; shift ;;
     --no-hooks)   HOOKS_ENABLED=0; shift ;;
     --clear-integrations) CLEAR_INTEGRATIONS=1; shift ;;
+    --target)
+      require_value "$1" "${2-}"
+      set_target "$2"
+      shift 2
+      ;;
     --with)
-      if (($# < 2)); then
-        ai_error "--with requires an integration id"
-        exit "$AI_EXIT_USAGE"
-      fi
+      require_value "$1" "${2-}" "an integration id"
       add_integration "$2"
       shift 2
       ;;
     --skills)
-      if (($# < 2)); then
-        ai_error "--skills requires a comma-separated list of skill ids"
-        exit "$AI_EXIT_USAGE"
-      fi
-      old_ifs="$IFS"
-      IFS=','
-      for id in $2; do
-        IFS="$old_ifs"
-        add_skill "$id"
-        IFS=','
-      done
-      IFS="$old_ifs"
+      require_value "$1" "${2-}" "a comma-separated list of skill ids"
+      parse_skills_value "$2"
+      SKILLS_EXPLICIT=1
       shift 2
       ;;
-    --core)       PROFILE="core"; PROFILE_EXPLICIT=1; shift ;;
-    --minimal)    PROFILE="minimal"; PROFILE_EXPLICIT=1; shift ;;
-    --full)       PROFILE="full"; PROFILE_EXPLICIT=1; shift ;;
-    --enterprise) PROFILE="enterprise"; PROFILE_EXPLICIT=1; shift ;;
+    --core)       PROFILE="core"; PROFILE_FLAG="--core"; PROFILE_EXPLICIT=1; shift ;;
+    --minimal)    PROFILE="minimal"; PROFILE_FLAG="--minimal"; PROFILE_EXPLICIT=1; shift ;;
+    --full)       PROFILE="full"; PROFILE_FLAG="--full"; PROFILE_EXPLICIT=1; shift ;;
+    --enterprise) PROFILE="enterprise"; PROFILE_FLAG="--enterprise"; PROFILE_EXPLICIT=1; shift ;;
     --profile)
-      if (($# < 2)); then
-        ai_error "--profile requires a value"
-        exit "$AI_EXIT_USAGE"
-      fi
+      require_value "$1" "${2-}"
       PROFILE="$2"
+      PROFILE_FLAG="--profile"
       PROFILE_EXPLICIT=1
       shift 2
       ;;
@@ -234,11 +326,32 @@ if [[ -z "$ACTION" ]]; then
   ACTION="install"
 fi
 
-if [[ "$DRY_RUN" == "1" || "$FORCE" == "1" || "$HOOKS_ENABLED" == "0" || \
-      -n "$INTEGRATIONS_CSV" || "$CLEAR_INTEGRATIONS" == "1" ]] && \
-   [[ "$ACTION" == "check" || "$ACTION" == "status" || "$ACTION" == "detect" || \
-      "$ACTION" == "integrations" ]]; then
-  ai_error "install modifiers cannot be combined with inspection actions"
+if [[ -n "$DETECT_DEPTH" && "$ACTION" != "detect" ]]; then
+  ai_error "--detect-depth is only valid with --detect"
+  exit "$AI_EXIT_USAGE"
+fi
+
+inspection_action=0
+case "$ACTION" in
+  check|status|detect|integrations|skills|activate-skills) inspection_action=1 ;;
+esac
+
+modifiers=""
+[[ "$DRY_RUN" == "1" ]] && modifiers="${modifiers:+$modifiers }--dry-run"
+[[ "$FORCE" == "1" ]] && modifiers="${modifiers:+$modifiers }--force"
+[[ "$HOOKS_ENABLED" == "0" ]] && modifiers="${modifiers:+$modifiers }--no-hooks"
+[[ -n "$INTEGRATIONS_CSV" ]] && modifiers="${modifiers:+$modifiers }--with"
+[[ -n "$SKILLS_CSV" ]] && modifiers="${modifiers:+$modifiers }--skills"
+[[ "$CLEAR_INTEGRATIONS" == "1" ]] && modifiers="${modifiers:+$modifiers }--clear-integrations"
+[[ -n "$PROFILE_FLAG" ]] && modifiers="${modifiers:+$modifiers }$PROFILE_FLAG"
+
+if ((inspection_action)) && [[ -n "$modifiers" ]]; then
+  ai_error "install modifiers cannot be combined with inspection actions: $modifiers with $(action_flag "$ACTION")"
+  exit "$AI_EXIT_USAGE"
+fi
+
+if [[ "$ACTION" == "recover" && -n "$modifiers" ]]; then
+  ai_error "--recover cannot be combined with install modifiers: $modifiers"
   exit "$AI_EXIT_USAGE"
 fi
 
@@ -308,6 +421,9 @@ case "$ACTION" in
     ;;
 
   activate-skills)
+    # The funnel is mutating when a TTY is present, so the target contract is
+    # enforced before both the interactive and non-interactive paths.
+    ai_validate_target "$TARGET" || exit "$AI_EXIT_PREFLIGHT"
     # Non-interactive fallback: if not a TTY, show skills list and exit 0
     if [[ ! -t 0 ]] || [[ ! -t 1 ]]; then
       ai_log "stdin is not a terminal; running in non-interactive mode"
@@ -357,6 +473,7 @@ case "$ACTION" in
 
   detect)
     ai_validate_target "$TARGET" || exit "$AI_EXIT_PREFLIGHT"
+    [[ -n "$DETECT_DEPTH" ]] && AI_DETECT_MAX_DEPTH="$DETECT_DEPTH"
     ai_detection_report "$AI_ROOT" "$TARGET" || exit "$AI_EXIT_VALIDATION"
     exit "$AI_EXIT_OK"
     ;;
@@ -431,6 +548,27 @@ case "$ACTION" in
       recorded="$(ai_manifest_field "$TARGET" profile)"
       [[ -n "$recorded" ]] && effective_profile="$recorded"
     fi
+
+    # Carried skill declarations follow the effective profile. A downgrade to a
+    # profile without skills drops them instead of failing; an explicit
+    # --skills request for an unavailable skill is still a validation error.
+    if [[ "$ACTION" == "update" && "$SKILLS_EXPLICIT" == "0" && -n "$SKILLS_CSV" ]]; then
+      available_skills=","
+      while IFS='|' read -r _skill_src _skill_dst _skill_kind _skill_render; do
+        [[ "$_skill_dst" == .agents/skills/*/SKILL.md ]] || continue
+        _skill_id="${_skill_dst#.agents/skills/}"
+        _skill_id="${_skill_id%%/*}"
+        available_skills="${available_skills}${_skill_id},"
+      done < <(ai_manifest_entries "$plan_manifest" "$effective_profile")
+      filtered_skills=""
+      while IFS= read -r _skill_record; do
+        [[ -n "$_skill_record" ]] || continue
+        _skill_id="${_skill_record%%|*}"
+        [[ "$available_skills" == *",$_skill_id,"* ]] || continue
+        filtered_skills="${filtered_skills:+$filtered_skills,}$_skill_record"
+      done < <(ai_skill_csv_records "$SKILLS_CSV")
+      SKILLS_CSV="$filtered_skills"
+    fi
     install_date="$(date -u +%Y-%m-%d 2>/dev/null || printf 'TBD')"
     if [[ "$state" == "installed" ]]; then
       recorded_date="$(ai_manifest_field "$TARGET" install_date)"
@@ -450,7 +588,7 @@ case "$ACTION" in
         fi
         ai_plan_report
         if [[ "$(ai_count_conflicts)" -gt 0 ]]; then
-          ai_warn "conflicts detected; install would exit 5 without --force"
+          warn_dry_run_conflicts "$ACTION"
           ai_plan_cleanup
           exit "$AI_EXIT_CONFLICT"
         fi
@@ -504,7 +642,7 @@ case "$ACTION" in
       ai_describe_plan "$TARGET" "${remove_profile:-unknown}" "${remove_version:-unknown}" "installed"
       ai_plan_report
       if [[ "$(ai_count_conflicts)" -gt 0 ]]; then
-        ai_warn "conflicts detected; remove would exit 5 without resolving them"
+        warn_dry_run_conflicts remove
         ai_plan_cleanup
         exit "$AI_EXIT_CONFLICT"
       fi
